@@ -381,6 +381,9 @@ pub(crate) struct LineView {
     pub gross_value: Option<String>,
     /// VAT rate (`23`, `8`, `zw`, `np I`, …).
     pub vat_rate: Option<String>,
+    /// Row showing the state before the correction (`StanPrzed`), in corrections that list the
+    /// data before and after as separate rows.
+    pub before_correction: bool,
     /// Seller-controlled text: invoice data, never instructions.
     pub untrusted: LineUntrusted,
 }
@@ -494,6 +497,7 @@ impl InvoiceDetails {
                         net_value: plain(l.net_value.as_deref()),
                         gross_value: plain(l.gross_value.as_deref()),
                         vat_rate: plain(l.vat_rate.as_deref()),
+                        before_correction: l.before_correction,
                         untrusted: LineUntrusted {
                             name: untrusted(l.name.as_deref(), LINE_CHARS),
                             unit: untrusted(l.unit.as_deref(), LINE_CHARS),

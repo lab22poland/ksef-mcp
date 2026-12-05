@@ -116,10 +116,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SyncError::is_rate_limit` also covers rate limits hit while authenticating or refreshing the
   token; new `SyncError::is_auth_failure` and `SyncError::Token`.
 - `serde_json` is built with its `raw_value` feature (no new crates).
+- Export part downloads on prod are confirmed live to come from the API host; the pinned host
+  list stays as it was. `docs/research.md` records the first prod sync (all roles, 16 exports),
+  the checks against a manual web export and the MCP run.
 - `docs/design.md` §2.7–2.8 describe the implemented store and sync engine; ADR-0003 is partly
   superseded by ADR-0014.
 
 ### Fixed
+- Line items of FA(2)/FA(3) corrections now carry `before_correction` (`FaWiersz/StanPrzed`), in
+  the parser, `ksef invoices get --lines` (`[before correction]`) and MCP `get_invoice`. Corrections
+  that list the state before and after as separate rows showed two identical-looking rows before
+  (found on a real prod invoice).
 - A backfill ended after its first 99-day window and reported the role as synced, because KSeF caps
   `permanentStorageHwmDate` at `to` for a bounded window (seen live on TEST). No invoices were lost,
   since the checkpoint stopped at `to`, but the rest of the range waited for the next sync (ADR-0015).

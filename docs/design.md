@@ -288,7 +288,8 @@ Implemented in `ksef-core/src/fa.rs`; `StoredInvoice::details` reads the stored 
   country), `Podmiot3` (role, ID, name), `Platnosc` (due dates, form, bank accounts), correction refs
   (`NrKSeFFaKorygowanej`, `NrFaKorygowanej`, `DataWystFaKorygowanej`, plus `PrzyczynaKorekty`,
   `TypKorekty`), and line count. Line items (`FaWiersz`: `P_7`, `P_8A`, `P_8B`, `P_9A`, `P_11`,
-  `P_11A`, `P_12`) are returned only on request (`include_lines`), capped at 100 lines.
+  `P_11A`, `P_12`, and `StanPrzed` as `before_correction`) are returned only on request
+  (`include_lines`), capped at 100 lines.
 - All amounts and dates stay the original text.
 - The parser returns seller-controlled text unchanged. `ksef_core::text::clean` removes control and
   bidi characters and caps length; the CLI applies it to everything it prints to a terminal, and the

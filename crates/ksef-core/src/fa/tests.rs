@@ -42,7 +42,7 @@ pub(crate) const FA3_KOR: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
       <NrKSeFFaKorygowanej>5265877635-20261030-0100001AF629-AF</NrKSeFFaKorygowanej>
     </DaneFaKorygowanej>
     <FaWiersz><NrWierszaFa>1</NrWierszaFa><P_7>Usługa A</P_7><P_8A>szt.</P_8A><P_8B>2</P_8B><P_9A>500.05</P_9A><P_11>1000.10</P_11><P_12>23</P_12></FaWiersz>
-    <FaWiersz><NrWierszaFa>2</NrWierszaFa><P_7>Usługa B</P_7><P_11A>0.00</P_11A><P_12>zw</P_12></FaWiersz>
+    <FaWiersz><NrWierszaFa>2</NrWierszaFa><P_7>Usługa B</P_7><P_11A>0.00</P_11A><P_12>zw</P_12><StanPrzed>1</StanPrzed></FaWiersz>
     <Platnosc>
       <Zaplacono>1</Zaplacono>
       <DataZaplaty>2026-11-04</DataZaplaty>
@@ -161,9 +161,11 @@ fn lines_on_request_and_capped() {
             net_value: Some("1000.10".into()),
             gross_value: None,
             vat_rate: Some("23".into()),
+            before_correction: false,
         }
     );
     assert_eq!(lines[1].gross_value.as_deref(), Some("0.00"));
+    assert!(lines[1].before_correction);
     assert!(!inv.lines_truncated);
 
     let big = fa3_minimal("2026-11-01", "FV/1", MAX_LINES + 5);

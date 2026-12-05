@@ -133,7 +133,7 @@ Additional sources:
   ksef-api#331 (2025-11-11), and ksef-api#817 (2026-05-25) shows a prod part URL
   `https://api.ksef.mf.gov.pl/storage/06/<ref>/invoice-package/<ref>-001.zip.aes?…&sig=…` (Azure-style
   SAS query). The `ksef-api-storage` host in the OpenAPI example is a placeholder. Not yet seen live
-  by us, because TEST had nothing to export.
+  by us, because TEST had nothing to export (confirmed on prod later the same day, see below).
 - ksef-api#817: before 2.6.0 the status could rarely carry wrong `partHash`/`encryptedPartHash`; the
   `x-ms-meta-hash` header of the part download had the right value. Fixed in 2.6.0 (2026-05-26).
 - Each part is decrypted separately with the same key and IV, then the parts are concatenated
@@ -176,3 +176,48 @@ Additional sources:
   all key fields found.
 - OpenAPI form types: `FA`, `PEF`, `FA_RR`; invoice types `Vat`, `Zal`, `Kor`, `Roz`, `Upr`, `KorZal`,
   `KorRoz` (FA), `VatPef`, `VatPefSp`, `KorPef` (PEF), `VatRr`, `KorVatRr` (FA_RR). Only FA is parsed.
+
+## Update 2026-12-05 (step 4, prod check of one month)
+First sync of the author's prod profile (`ksef --profile lab22 sync --month 2026-11 --out …`, all
+four roles, `sync_start` 2026-02-01, empty store):
+- **Budget:** 4 exports per role (three bounded 99-day windows plus the open final one), 16 of the
+  20 per hour, 29 export status calls, no 429 and no waits. The whole run took under three minutes.
+  Every role ended at the global HWM (seconds before the request), as ADR-0015 expects.
+- **Part host confirmed:** the part downloader accepts only `https://api.ksef.mf.gov.pl` on prod
+  (no port, no other host), and every part of the non-empty packages downloaded, so parts are served
+  from the API host as MF said in ksef-api#331. The `ksef-api-storage` host in the OpenAPI example
+  is indeed a placeholder.
+- **Non-empty packages:** 21 invoices as seller, 46 as buyer, none as third party or authorised
+  subject (the web application shows none for Podmiot3 and "podmiot upoważniony" either). All 67
+  passed the `invoiceHash` and count checks. No invoice was in two roles.
+- **`_metadata.json`** inside real packages has the documented shape: `{"invoices":[…]}` with
+  `InvoiceMetadata` objects (`ksefNumber`, `invoiceNumber`, `issueDate`, `invoicingDate`,
+  `acquisitionDate`, `permanentStorageDate`, `seller`, `buyer`, `netAmount`, `grossAmount`,
+  `vatAmount`, `currency`, `invoicingMode`, `invoiceType`, `formCode` {`systemCode`,
+  `schemaVersion`, `value`}, `isSelfInvoicing`, `hasAttachment`, `invoiceHash`, `thirdSubjects`).
+  All 67 have `formCode.systemCode` `FA (3)`, schema `1-0E`; types: 64 `Vat`, 2 `Kor`, 1 `Zal`.
+- **Amounts kept as text:** KSeF writes amounts as JSON numbers without trailing zeros (`944`,
+  `3985.2`); the store and `_metadata.json` keep exactly that text (a float round trip would have
+  produced `944.0`). The XML has `P_15` `3985.20`; the two compare equal as decimals.
+- **Overlap dedup not exercised live:** no package was truncated (far below the package limits),
+  so the overlap path (ksef-api#158) is still covered only by the mock tests. Across windows no
+  invoice came twice (0 unchanged, 0 replaced).
+- **FA(3) parser on real data:** all 67 invoices parsed; issue date, number, kind, currency, gross
+  total (as a decimal), seller NIP and buyer ID match the KSeF metadata for every one; 126 line
+  items, 2 corrections with their references, one buyer without a tax ID (`BrakID`).
+  **Gap found:** a real correction listed the state before and after as two rows with the same
+  `NrWierszaFa`, told apart only by `FaWiersz/StanPrzed` = 1 (FA(3) XSD: "Znacznik stanu przed
+  korektą…", type `TWybor1`). The parser ignored it, so both rows looked alike. Lines now carry
+  `before_correction` (CLI marks them `[before correction]`).
+- **Web export comparison:** the user's manual XML export from Aplikacja Podatnika for "Data
+  zapisania w KSeF" 2026-11-01 – 2026-11-30 had 8 files (2 issued, 6 received); the sync stored the
+  same 8 KSeF numbers with that storage month, `--month 2026-11` (by issue date) copied the same 8,
+  and all 8 files are byte for byte identical to the web export. In this month storage and issue
+  months coincide; they can differ near month ends.
+- **Downstream:** the maintainer's monthly report script globs `*.xml` in the folder
+  and reads the KSeF number from the file name; it ignores `_metadata.json`. It indexes the
+  `--month` folder exactly as the web export (identical files).
+- **MCP:** `ksef-mcp --profile lab22` over stdio: `sync` 12 minutes after the CLI sync skipped all
+  four roles without authenticating (`authenticated: false`); `search_invoices` (issue dates in
+  November) returned 8 with pagination; `get_invoice` on the correction returned the parsed details
+  with seller text under `untrusted`.

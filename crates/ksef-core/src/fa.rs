@@ -203,6 +203,9 @@ pub struct Line {
     pub gross_value: Option<String>,
     /// VAT rate (`P_12`, e.g. `23`, `zw`, `np I`).
     pub vat_rate: Option<String>,
+    /// Row showing the state before the correction (`StanPrzed` = 1). Corrections that list
+    /// the data before and after as separate rows mark the "before" rows this way.
+    pub before_correction: bool,
 }
 
 /// Key fields of an FA(2)/FA(3) invoice.
@@ -475,6 +478,7 @@ fn line(ns: Ns, w: Node<'_, '_>) -> Line {
         net_value: ns.text(w, "P_11"),
         gross_value: ns.text(w, "P_11A"),
         vat_rate: ns.text(w, "P_12"),
+        before_correction: ns.text(w, "StanPrzed").as_deref() == Some("1"),
     }
 }
 

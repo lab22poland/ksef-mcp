@@ -84,8 +84,8 @@ const PART_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// Hosts that serve export parts: the API host of the environment. MF says URLs in responses use
 /// the host of the environment's endpoints (ksef-api#331, 2025-11-11), and a prod status shows
-/// `https://api.ksef.mf.gov.pl/storage/…` (ksef-api#817, 2026-05-25). TEST returned no parts for
-/// empty exports on 2026-12-05, so this is still to be confirmed live.
+/// `https://api.ksef.mf.gov.pl/storage/…` (ksef-api#817, 2026-05-25). Confirmed live on prod on
+/// 2026-12-05: every part of the first backfill came from `api.ksef.mf.gov.pl`.
 const fn part_hosts(environment: Environment) -> &'static [&'static str] {
     match environment {
         Environment::Test => &["api-test.ksef.mf.gov.pl"],

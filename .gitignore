@@ -11,3 +11,5 @@
 config.local.toml
 # real invoices downloaded during development
 /fixtures/private/
+# scratch output of local checks (real invoices) – never commit
+/tmp/

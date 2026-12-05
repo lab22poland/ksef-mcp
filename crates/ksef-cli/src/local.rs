@@ -509,8 +509,13 @@ fn print_details(d: &fa::Invoice) {
     if let Some(lines) = &d.lines {
         for l in lines {
             println!(
-                "  {:>3}. {} | {} {} × {} = {} net{} | VAT {}",
+                "  {:>3}. {}{} | {} {} × {} = {} net{} | VAT {}",
                 safe(l.number.as_deref(), 6),
+                if l.before_correction {
+                    "[before correction] "
+                } else {
+                    ""
+                },
                 safe(l.name.as_deref(), NAME_CHARS),
                 safe(l.quantity.as_deref(), 16),
                 safe(l.unit.as_deref(), 16),

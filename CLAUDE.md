@@ -98,7 +98,8 @@ Key points:
    prod. The one-month sync moves to step 4 together with the sync engine.
 4. Sync engine and local store, CLI commands, then the MCP server and a project-scoped `.mcp.json` example.
    Status 2026-12-05: milestones 1–5 done (rate limiter, export pipeline, store + sync engine, FA(3)
-   parser + CLI, MCP tools + `examples/.mcp.json`). Next: milestone 6 (prod check of one month).
+   parser + CLI, MCP tools + `examples/.mcp.json`) and milestone 6 (prod sync of 2026-11 matches the
+   manual web export byte for byte) done. Step 4 is complete.
 5. README for users: install (macOS), config, token creation in Aplikacja Podatnika („Tokeny” →
    „Generuj token” → only „przeglądanie faktur”), security notes, limitations. Then the release checklist.
 
