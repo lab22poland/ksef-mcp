@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Agent skills in the open Agent Skills format (`skills/`, ADR-0016): `ksef-invoices` teaches an
+  agent to search, read, sum and export invoices within the rate limits and the untrusted-content
+  rules; `ksef-setup` guides a user through installation and configuration without the token
+  entering the agent's context.
+- `docs/agent-skills.md`: how to build your own skills on top of ksef-mcp, with a template.
+- `AGENTS.md` for coding agents, pointing to the development guide in `CLAUDE.md`.
+
+### Fixed
+- `CLAUDE.md` named the month copy `ksef invoices sync --month`; the command is
+  `ksef sync --month`.
+
 ## [0.1.0] - 2026-12-05
 
 First release. Read-only access to KSeF 2.0 for any taxpayer (NIP) and environment (`test`, `demo`,

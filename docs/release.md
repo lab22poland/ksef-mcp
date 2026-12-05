@@ -71,6 +71,8 @@ cargo audit --deny warnings
 - [ ] `README.md` matches the code: commands, flags, exit codes, configuration keys, MCP tools,
       limitations, the status line and the token deadline. The Polish section says the same as
       the English text.
+- [ ] `skills/` (`ksef-invoices`, `ksef-setup`) and `docs/agent-skills.md` match the code:
+      CLI flags, MCP tool parameters, limits, exit codes and paths (ADR-0016).
 - [ ] `docs/design.md`, the ADR index and `docs/security.md` reflect every decision since the last
       release.
 - [ ] `docs/dependencies.md` lists every direct dependency as `added`, with its pinned version.

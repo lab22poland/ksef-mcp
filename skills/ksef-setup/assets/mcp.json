@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "ksef": {
+      "type": "stdio",
+      "command": "/Users/YOU/.cargo/bin/ksef-mcp",
+      "args": ["--profile", "my-company"]
+    }
+  }
+}

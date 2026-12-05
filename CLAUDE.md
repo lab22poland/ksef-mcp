@@ -120,5 +120,5 @@ Key points:
 
 ## Downstream user
 `~/workspace/monthly-report` (also at `~/workspace/...`) will use
-`ksef invoices sync --month` to replace the manual KSeF export into `a download folder`. Its scripts
+`ksef sync --month` to replace the manual KSeF export into `a download folder`. Its scripts
 read `<ksefNumber>.xml` (FA(3)) with the fields `P_1`, `P_2`, `P_15`, `Podmiot1/2`, `RodzajFaktury`.

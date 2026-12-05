@@ -19,3 +19,4 @@ Format and rules: [ADR-0001](0001-record-architecture-decisions.md).
 | [0013](0013-rate-limiter-wait-threshold-and-server-limits.md) | One 60-second wait threshold; server limits only lower the built-in ones | Accepted |
 | [0014](0014-checkpoint-after-bounded-backfill-windows.md) | Checkpoint after bounded backfill windows; 99-day windows | Accepted, partly superseded by 0015 |
 | [0015](0015-bounded-window-hwm-is-capped-at-to.md) | The HWM of a bounded window is capped at `to`; only an earlier HWM ends the role | Accepted |
+| [0016](0016-agent-skills-and-agents-md.md) | Ship agent instructions as Agent Skills and AGENTS.md | Accepted |

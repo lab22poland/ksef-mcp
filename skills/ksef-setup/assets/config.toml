@@ -1,0 +1,11 @@
+# ~/.config/ksef-mcp/config.toml – must not be writable by group or others (chmod 600).
+default_profile = "my-company"
+
+[profiles.my-company]
+nip = "1234563218"            # the company NIP (10 digits, checksum validated)
+environment = "prod"          # test | demo | prod
+# roles = ["seller", "buyer", "third", "authorised"]   # default: all four
+# sync_start = "2026-02-01"   # default
+# token_source = { keychain = { service = "ksef", account = "my-company" } }   # default
+# Without Keychain dialogs after each rebuild:
+# token_source = { command = ["/usr/bin/security", "find-generic-password", "-s", "ksef", "-a", "my-company", "-w"] }
