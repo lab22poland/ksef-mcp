@@ -3,7 +3,7 @@
 Read-only command-line client and MCP server for the Polish National e-Invoice System
 (KSeF, Krajowy System e-Faktur), API 2.0. Written in Rust, for macOS.
 
-> **Status:** 0.1.0 (not released yet). Works against the TEST and production environments; tested
+> **Status:** 0.1.0 (2026-12-05). Works against the TEST and production environments; tested
 > on macOS only. See [Limitations](#limitations), especially the [token deadline](#token-authentication-deadline).
 
 ## Po polsku
