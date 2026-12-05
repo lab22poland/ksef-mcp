@@ -32,7 +32,7 @@ impl MockRequest {
 pub(crate) struct MockResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: Vec<u8>,
 }
 
 impl MockResponse {
@@ -40,7 +40,15 @@ impl MockResponse {
         Self {
             status,
             headers: vec![("Content-Type".into(), "application/json".into())],
-            body: body.to_string(),
+            body: body.to_string().into_bytes(),
+        }
+    }
+
+    pub fn bytes(status: u16, headers: Vec<(String, String)>, body: Vec<u8>) -> Self {
+        Self {
+            status,
+            headers,
+            body,
         }
     }
 }
@@ -82,8 +90,9 @@ pub(crate) async fn start(
                     out.push_str(&format!("{k}: {v}\r\n"));
                 }
                 out.push_str("\r\n");
-                out.push_str(&resp.body);
-                let _ = sock.write_all(out.as_bytes()).await;
+                let mut out = out.into_bytes();
+                out.extend_from_slice(&resp.body);
+                let _ = sock.write_all(&out).await;
                 let _ = sock.shutdown().await;
             });
         }

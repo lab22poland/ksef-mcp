@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Invoice export pipeline in `ksef-core` (`export` module): starts a `PermanentStorage` export with
+  `restrictToPermanentStorageHwmDate`, TarGz and a fresh AES-256 key wrapped with the MF
+  `SymmetricKeyEncryption` key; polls the status (refreshing the access token when needed); treats
+  status 420 as "nothing new" and retries a system cancellation (550) once; downloads the parts with a
+  separate client that sends no `Authorization`, spends no rate budget and accepts only `https` URLs on
+  the environment's API host; checks `encryptedPartHash`, `x-ms-meta-hash`, sizes and `partHash`;
+  decrypts each part and reads the archive in memory only.
+- Package reader that accepts only regular files named `<ksefNumber>.xml` or `_metadata.json`, caps
+  entries at 4 MB (metadata 64 MB), rejects links, paths, duplicates and unknown names, and checks every
+  invoice against its `invoiceHash` and the invoice count of the export status.
+- KSeF number validation (`ksef_number::is_valid`).
+- Live TEST check of one export window (`export_recent_window`, role and length set by environment
+  variables).
 - Persistent client-side rate limiter shared by all processes of a profile
   (`$XDG_STATE_HOME/ksef-mcp/<profile>.ratelimit.json`, file-locked): built-in KSeF limits per endpoint
   group, lowered by `GET /rate-limits` values checked at most once a day; waits up to 60 seconds for a

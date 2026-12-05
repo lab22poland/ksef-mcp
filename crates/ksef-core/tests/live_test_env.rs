@@ -11,7 +11,7 @@ use std::net::Ipv4Addr;
 use ksef_core::auth::{self, AuthOptions};
 use ksef_core::crypto::{self, KeyUsage, PublicKeyCertificate};
 use ksef_core::http::{ApiClient, ApiError};
-use ksef_core::{Config, Endpoint, Environment, RateLimiter, limits, token};
+use ksef_core::{Config, Endpoint, Environment, RateLimiter, Role, export, limits, token};
 
 /// A TEST client that spends the rate budget of `profile` (the anonymous test uses the
 /// `KSEF_MCP_LIVE_PROFILE` profile's budget if set, else `test`).
@@ -94,4 +94,88 @@ async fn token_auth_refresh_and_ip_binding() {
         }
         other => panic!("access token bound to 192.0.2.1 was accepted: {other:?}"),
     }
+}
+
+#[tokio::test]
+#[ignore = "talks to the live KSeF TEST environment, reads a token and spends one export request"]
+async fn export_recent_window() {
+    let Ok(name) = std::env::var("KSEF_MCP_LIVE_PROFILE") else {
+        eprintln!("KSEF_MCP_LIVE_PROFILE not set; skipping");
+        return;
+    };
+    let config = Config::load(&Config::default_path().expect("path")).expect("config");
+    let profile = config.profile(Some(&name)).expect("profile");
+    assert_eq!(
+        profile.environment,
+        Environment::Test,
+        "live tests run only against the TEST environment"
+    );
+    let token = token::read_token(profile).expect("token");
+    let api = test_api(&profile.name);
+    let mut session = auth::authenticate(&api, &profile.nip, &token, AuthOptions::default())
+        .await
+        .expect("authenticates");
+    drop(token);
+    limits::cross_check_if_due(&api, &session)
+        .await
+        .expect("rate limits");
+
+    // Optional: KSEF_MCP_LIVE_ROLE (seller | buyer | third | authorised, default buyer) and
+    // KSEF_MCP_LIVE_DAYS (1..=100, default 30).
+    let role = match std::env::var("KSEF_MCP_LIVE_ROLE").as_deref() {
+        Ok("seller") => Role::Seller,
+        Ok("third") => Role::Third,
+        Ok("authorised") => Role::Authorised,
+        _ => Role::Buyer,
+    };
+    let days: i64 = std::env::var("KSEF_MCP_LIVE_DAYS")
+        .ok()
+        .and_then(|d| d.parse().ok())
+        .filter(|d| (1..=100).contains(d))
+        .unwrap_or(30);
+    let now = jiff::Timestamp::now();
+    let window = export::ExportWindow {
+        role,
+        from: now - jiff::SignedDuration::from_hours(days * 24 - 1),
+        to: None,
+    };
+    eprintln!("role {}, last {days} days", role.api_subject_type());
+    let pending = export::start(&api, &session, &window)
+        .await
+        .expect("export starts");
+    eprintln!("export {}", pending.reference_number);
+    let info = match export::wait(&api, &mut session, &pending)
+        .await
+        .expect("export finishes")
+    {
+        export::ExportStatus::Ready(info) => info,
+        export::ExportStatus::NothingNew => {
+            eprintln!("status 420: nothing new");
+            return;
+        }
+    };
+    eprintln!(
+        "invoices {}, size {}, truncated {}, HWM {:?}, compression {}, parts {}",
+        info.invoice_count,
+        info.size,
+        info.is_truncated,
+        info.permanent_storage_hwm_date,
+        info.compression_type,
+        info.parts.len()
+    );
+    for p in &info.parts {
+        eprintln!(
+            "part {} {:?} from {} ({} -> {} bytes)",
+            p.ordinal_number,
+            p.part_name,
+            p.url_origin(),
+            p.encrypted_part_size,
+            p.part_size
+        );
+    }
+    let downloader = export::PartDownloader::new(Environment::Test).expect("downloader");
+    let package = export::download(&downloader, &info, &pending)
+        .await
+        .expect("package downloads and checks out");
+    eprintln!("{package:?}");
 }

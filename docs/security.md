@@ -17,6 +17,8 @@
 | API abuse leading to an MF block | Persistent client-side rate limiter shared by all processes, honours `Retry-After`, never sends a request it knows will exceed a limit, waits at most 60 s and never raises a limit from server-reported values (ADR-0010, ADR-0013). |
 | Token stored cut short by the macOS `security -w` prompt (128-character `getpass` limit) | README recommends `security -i`. `ksef config check` and failed auth flag a token that looks truncated, without showing it. |
 | Token exposure when read through a command | `token_command` runs without a shell, the token travels through a pipe (never argv), output is capped at 1 KiB, never echoed, and zeroised. |
+| Leaked export part URL | Part URLs carry a storage signature (SAS query) and are valid for about an hour. They are never logged or shown in errors or `Debug` output; only scheme and host are. The package itself is AES-256 encrypted with a key that never leaves the process. |
+| Hostile or corrupted export package | Hashes from the TLS-protected status (`encryptedPartHash`, `partHash`) and the storage's `x-ms-meta-hash` are checked, then every invoice against its `invoiceHash`. The archive is read in memory, never unpacked: only regular files named `<ksefNumber>.xml` or `_metadata.json`, capped at 4 MB (64 MB for metadata) and at most `invoiceCount` invoices. Links, paths, duplicates and other names fail the package. |
 | Wrong environment (prod vs test) | Environment is explicit in the profile and shown in `ksef auth check` output. |
 | Local data exposure | Downloaded XML and caches go only where the user asks (`--out`) or to the XDG data dir, never to the repo. |
 

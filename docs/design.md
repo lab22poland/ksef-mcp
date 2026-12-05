@@ -174,8 +174,9 @@ token_source = { keychain = { service = "ksef", account = "lab22" } }   # defaul
 - Fixed base URL per environment and no override flag. A hidden `KSEF_MCP_BASE_URL_FOR_TESTS` exists only
   under `cfg(test)`/a test feature for the mock server.
 - A separate client **without** an `Authorization` header downloads export parts. Each part URL must be
-  `https` and on an allowed host. The exact host pattern gets pinned after we observe it on TEST
-  (docs say "host matches the environment").
+  `https` and on an allowed host. The allowed host is the API host of the environment (MF in
+  ksef-api#331, prod URL in ksef-api#817; see `docs/research.md`). TEST had no invoices to export on
+  2026-12-05, so the first live confirmation comes with the prod check.
 - Timeouts: connect 10 s, request 60 s, part download 10 min. Retries happen only on 429 (one retry
   if `Retry-After` is at most 60 s, otherwise fail with the next free slot; ADR-0013), on 5xx/network
   errors for idempotent GETs (3 attempts, jittered backoff), and on status `550` (system cancelled).
@@ -218,10 +219,12 @@ Per profile and per configured role (subject type):
    `compressionType = TarGz`, a fresh AES key/IV, and `publicKeyId`.
 3. Poll `GET /invoices/exports/{ref}` (2 s, then backoff up to 15 s; the 600/h budget is plenty).
 4. Download parts, verify `encryptedPartHash`, decrypt, verify `partHash`, concatenate, gunzip, and read the
-   tar **in memory**. Accept only regular files named `^[0-9A-Z-]{35,36}\.xml$` (validated against
-   the KSeF number pattern) or `_metadata.json`. Per-entry cap 4 MB (invoice max is 3 MB), total cap
-   from `package.size`. We never call `unpack`, so there are no paths, links, permissions or xattrs from
-   the archive.
+   tar **in memory** (implemented in `ksef-core/src/export.rs`). Accept only regular files named
+   `<ksefNumber>.xml` (validated against the KSeF number pattern) or `_metadata.json`. Per-entry cap
+   4 MB (invoice max is 3 MB), 64 MB for the metadata, and no more invoice files than `invoiceCount`;
+   the part sizes must add up to `package.size`. Each invoice must match its `invoiceHash` in the
+   metadata. An empty export has no parts and no `_metadata.json`. We never call `unpack`, so there
+   are no paths, links, permissions or xattrs from the archive.
 5. Write each XML to the store atomically (temp file + rename), upsert metadata (dedup by `ksefNumber`).
 6. Checkpoint = `lastPermanentStorageDate` if `isTruncated`, else `permanentStorageHwmDate`. It is saved
    only after step 5 has completed, so a crash re-downloads instead of skipping.

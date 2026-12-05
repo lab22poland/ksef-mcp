@@ -110,6 +110,22 @@ impl Session {
         &self.access
     }
 
+    /// A session with fixed tokens for the mock server. Test-only.
+    #[cfg(test)]
+    pub(crate) fn for_tests(access: &str) -> Self {
+        let far = "2099-01-01T00:00:00Z".parse().expect("timestamp");
+        Self {
+            reference_number: "test".into(),
+            method: None,
+            client_ip: "127.0.0.1".into(),
+            ip_bound: false,
+            access: SecretString::new(access.to_owned()),
+            access_valid_until: far,
+            refresh: SecretString::new("refresh".into()),
+            refresh_valid_until: far,
+        }
+    }
+
     /// Gets a new access token with the refresh token.
     ///
     /// # Errors
@@ -125,6 +141,22 @@ impl Session {
             .await?;
         self.access = r.access_token.token;
         self.access_valid_until = r.access_token.valid_until;
+        Ok(())
+    }
+
+    /// Refreshes the access token if it expires within `margin`.
+    ///
+    /// # Errors
+    /// [`AuthError::Api`] if KSeF rejects the refresh.
+    pub async fn refresh_if_expiring(
+        &mut self,
+        api: &ApiClient,
+        margin: jiff::SignedDuration,
+    ) -> Result<(), AuthError> {
+        if jiff::Timestamp::now().duration_until(self.access_valid_until) < margin {
+            tracing::debug!("access token expires soon; refreshing");
+            self.refresh(api).await?;
+        }
         Ok(())
     }
 }
@@ -267,7 +299,7 @@ pub async fn authenticate(
     })
 }
 
-async fn fetch_keys(api: &ApiClient) -> Result<Vec<PublicKeyCertificate>, ApiError> {
+pub(crate) async fn fetch_keys(api: &ApiClient) -> Result<Vec<PublicKeyCertificate>, ApiError> {
     api.get(Endpoint::PublicKeyCertificates, &[], None).await
 }
 

@@ -123,3 +123,20 @@ Additional sources:
 - `rustls-webpki` 0.103.17 has no `Cert::subject_public_key_info()` (it is only on `main`). The
   released API `anchor_from_trusted_cert` + `spki_for_anchor` gives the full SPKI DER.
 - jiff 1.x renamed `Zoned` to `ZonedDateTime`.
+
+## Update 2026-12-05 (step 4, export pipeline)
+- An empty export on TEST (roles Subject1 and Subject2, 30 and 100 days) finishes with status 200,
+  `invoiceCount 0`, `size 0` and **no parts at all**, so there is no `_metadata.json` either.
+  `permanentStorageHwmDate` is a few seconds before the request. Data under NIP 6772381519 on TEST is
+  empty for both roles.
+- Part URLs use the API host of the environment: MF confirmed this for resource URLs in
+  ksef-api#331 (2025-11-11), and ksef-api#817 (2026-05-25) shows a prod part URL
+  `https://api.ksef.mf.gov.pl/storage/06/<ref>/invoice-package/<ref>-001.zip.aes?…&sig=…` (Azure-style
+  SAS query). The `ksef-api-storage` host in the OpenAPI example is a placeholder. Not yet seen live
+  by us, because TEST had nothing to export.
+- ksef-api#817: before 2.6.0 the status could rarely carry wrong `partHash`/`encryptedPartHash`; the
+  `x-ms-meta-hash` header of the part download had the right value. Fixed in 2.6.0 (2026-05-26).
+- Each part is decrypted separately with the same key and IV, then the parts are concatenated
+  (`przyrostowe-pobieranie-faktur.md`, „Pobieranie i przetwarzanie paczek").
+- ksef-api#158: consecutive truncated packages can overlap (invoices with the same
+  `PermanentStorage` date as `lastPermanentStorageDate`), so the store must dedup by `ksefNumber`.
