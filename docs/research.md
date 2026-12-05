@@ -1,0 +1,109 @@
+# Research notes (2026-12-05)
+
+Collected before the project started. Verify again before relying on details.
+
+## Official vs. community clients
+- The MF integrator page links to official libraries only in C# and Java: CIRFMF/ksef-client-csharp
+  and CIRFMF/ksef-client-java. There is no official Python or Rust client.
+  - C#: 117★, tags 2.11.0 (2026-12-03, d4d9dc4), 2.10.0, 2.9.0.1…
+  - Both are published only via GitHub Packages, which requires a PAT.
+- Issues in the C# client, for reference:
+  - #239: vulnerable System.Security.Cryptography.Xml/Pkcs. Fixed in 2.9.0.1.
+  - #240: unsigned DLLs.
+  - #242: obsolete markers pointed to rev2 endpoints that existed only on TEST. Closed 2026-11-28.
+    Check which rev2 endpoints are live on prod now.
+- Community Python SDKs were rejected because of supply-chain risk for a component that holds a
+  tax-system token: stacking-hq/ksef2, smekcio/ksef-client-python, netf/ksef-python.
+
+## Auth with a KSeF token (ksef-docs/uwierzytelnianie.md)
+1. `POST /auth/challenge` returns `challenge` and `timestamp` (ms). Valid for 10 min.
+2. Encrypt `"{token}|{timestampMs}"` (UTF-8) with RSA-OAEP, SHA-256, MGF1, using the KSeF public key.
+   Base64 the result.
+3. `POST /auth/ksef-token` with body `{challenge, contextIdentifier:{type:"nip"|…, value}, encryptedToken,
+   authorizationPolicy?}`. Returns `authenticationToken` (JWT) and `referenceNumber`.
+4. `GET /auth/{referenceNumber}` with Bearer `authenticationToken`. Poll until success.
+   The spec also has `GET /auth/rev2/{referenceNumber}`.
+5. `POST /auth/token/redeem` returns `accessToken` (about 15 minutes, see the `exp` claim) and
+   `refreshToken` (up to 7 days). It is single use; a second call returns 400.
+6. `POST /auth/token/refresh` with Bearer `refreshToken`.
+
+## Tokens (ksef-docs/tokeny-ksef.md, MF user manual 2026-08-06)
+- Generate a token in Aplikacja Podatnika KSeF 2.0 → „Tokeny” → „Generuj token”. You can log in with
+  Profil Zaufany. Select permissions; for this tool, choose only „przeglądanie faktur” (`InvoiceRead`).
+- The token is shown once. Permissions are fixed at creation. Revoke via the app or `DELETE /tokens/{ref}`.
+
+## Reading invoices
+- `POST /invoices/query/metadata` takes filters `subjectType` (Subject1 = seller, Subject2 = buyer, …),
+  `dateRange {from, to, dateType: Issue|Invoicing|…}`, and paging `pageOffset/pageSize`, plus sort.
+  The max range is 100 days (changelog), interpreted in UTC. Read exact field names and response
+  fields from the spec.
+- `GET /invoices/ksef/{ksefNumber}` returns the invoice XML.
+- `POST /invoices/exports` + `GET /invoices/exports/{ref}` give an async encrypted package with
+  `_metadata.json`.
+- No PDF endpoint (ksef-api#12, #176 marked duplicate). The web app generates PDFs.
+  Official renderer: CIRFMF/ksef-pdf-generator (TypeScript). Out of scope.
+
+## Environments (ksef-docs/srodowiska.md, MF integrator page)
+| env | API base | docs |
+|---|---|---|
+| TEST | https://api-test.ksef.mf.gov.pl | /docs/v2 |
+| DEMO | https://api-demo.ksef.mf.gov.pl | /docs/v2 |
+| PROD | https://api.ksef.mf.gov.pl | /docs/v2 |
+
+The spec's `servers` entry is `https://api.ksef.mf.gov.pl/v2` (verified in the prod snapshot), so the full paths look like `https://api.ksef.mf.gov.pl/v2/auth/challenge`.
+
+## MCP
+- Official Rust SDK: modelcontextprotocol/rust-sdk (crate `rmcp`) – check the current version.
+- For comparison, the official C# SDK reached stable 2.x (spec revision 2026-07-28) in 2026, so the
+  Rust SDK should be checked against the same spec revision.
+
+## Sources
+- https://ksef.podatki.gov.pl/ksef-na-okres-obligatoryjny/wsparcie-dla-integratorow/
+- https://github.com/CIRFMF/ksef-docs
+- https://github.com/CIRFMF/ksef-api/blob/main/api-changelog.md
+- https://github.com/CIRFMF/ksef-api/issues/12
+- https://github.com/CIRFMF/ksef-client-csharp (issues #234, #238, #239, #240, #242)
+- https://ksef.podatki.gov.pl/media/qocjn3ai/podrecznik-uzytkownika-aplikacji-podatnika-ksef-20_06082026.pdf
+- https://github.com/modelcontextprotocol/rust-sdk
+
+## Update 2026-12-05 (design step)
+Verified against the prod OpenAPI snapshot (API 2.10.1), the changelog and ksef-docs `main`.
+Full consequences are in `docs/design.md` §1.
+- `GET /auth/{referenceNumber}` is deprecated on prod (`x-sunset: 2027-06-15`). Use
+  `GET /auth/rev2/{referenceNumber}`, which is live on prod. `GET /auth/sessions` likewise has a `rev2`.
+- Challenge response: `challenge`, `timestamp`, `timestampMs` (int64), `clientIp`.
+- `POST /auth/ksef-token` accepts `publicKeyId` (since 2.5.0). Error `21470` means an unknown or retired
+  key: re-fetch the keys and retry. Key selection: matching `usage`, valid now, latest `validFrom`.
+  `publicKeyId` = base64(SHA-256(SPKI DER)). Checked live on TEST: both keys are RSA-2048 and the
+  IDs match.
+- Rate limits (prod, per context + IP, sliding windows): metadata 8/16/20, exports 8/16/20, export
+  status 10/60/600, single invoice download 8/16/64 (req/s, req/min, req/h). Part downloads are unlimited.
+  Night hours (20:00–06:00) may get higher limits. Values are not published.
+- MF: the download API is for sync to a local DB, not for on-demand user reads. Use exports for
+  volume. Minimum 15 min between cyclic syncs per subject type. Abuse can lead to a block.
+- `metadata` `pageSize` 10–250 (the 1000 in the changelog applies to `/sessions` endpoints).
+- Export: `compressionType` `Zip` | `TarGz` (TarGz since 2.6.0, recommended). Parts are AES-256-CBC/PKCS#7,
+  max 50 MB, with `partHash`/`encryptedPartHash`. `_metadata.json` is always included. HWM fields:
+  `permanentStorageHwmDate`, `restrictToPermanentStorageHwmDate`, `lastPermanentStorageDate`.
+- `GET /invoices/ksef/{n}` returns `x-ms-meta-hash` (SHA-256 of the XML), `x-ms-meta-acquisition-date`
+  and `x-ms-meta-permanent-storage-date` (since 2.10.1).
+- Tokens: the regulation in force ends token auth on 2026-12-31. A draft amendment (2026-10-27) keeps
+  old tokens valid until 2027-11-30, and new tokens get at most 365 days. `POST /auth/ksef-token` stays
+  unchanged and will accept rev2 tokens (ksef-api#885). Token rev2 endpoints go live on prod 2027-01-01.
+  Informal token format: `{ref}|nip-{NIP}|{secret}`; 2027 tokens add `|exp-YYYYMMDD|`.
+- TEST web app: https://ap-test.ksef.mf.gov.pl ("Zaloguj uwierzytelnieniem testowym") can generate
+  test tokens without running CertTestApp (.NET).
+- API 2.11.0: TEST 2026-12-02, prod 2026-12-10. The TEST spec matches prod for every endpoint and
+  schema we use.
+- Crates: `chrono` is unmaintained (RUSTSEC-2026-0543). `zip` had 15+ advisories in Sep–Oct 2026.
+  `tar` moved to the `composefs` org (tar-rs#450, public handover by alexcrichton). `rsa` 0.10.0
+  fixes RUSTSEC-2023-0071. rmcp advisories affect only HTTP/OAuth transports. rmcp 3.12.1 supports MCP
+  2026-07-28.
+
+Additional sources:
+- https://github.com/CIRFMF/ksef-docs/blob/main/limity/limity-api.md
+- https://github.com/CIRFMF/ksef-docs/blob/main/pobieranie-faktur/hwm.md
+- https://github.com/CIRFMF/ksef-docs/blob/main/bezpieczenstwo/klucze-publiczne-do-szyfrowania.md
+- https://github.com/CIRFMF/ksef-api/issues/834, https://github.com/CIRFMF/ksef-api/issues/885
+- https://github.com/composefs/tar-rs/issues/450
+- https://api.osv.dev (RustSec advisories, queried 2026-12-05)

@@ -1,0 +1,13 @@
+/target
+*.swp
+.DS_Store
+# local data – never commit invoices, tokens or caches
+/data/
+*.sqlite
+*.sqlite3
+*.db
+.env
+.env.*
+config.local.toml
+# real invoices downloaded during development
+/fixtures/private/

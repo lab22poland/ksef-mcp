@@ -1,0 +1,351 @@
+# ksef-mcp – design (v1)
+
+Status: **accepted** (2026-12-05). Nothing here is implemented yet.
+Decisions are recorded as ADRs in `docs/adr/`. Section 7 lists the decisions made on 2026-12-05.
+Sources: prod OpenAPI snapshot `docs/upstream/openapi-prod-2026-12-05.json` (API 2.10.1, build
+2.10.1-pr-20261202.1), `api-changelog.md` (2.11.0 lands on prod 2026-12-10), ksef-docs `main`
+as of 2026-12-05, CIRFMF/ksef-api issues #834 and #885. Details and links: `docs/research.md`.
+
+## 1. Findings that shape the design
+
+### 1.1 The API must not be used for on-demand reads
+`limity/limity-api.md` (dated 2026-09-14) says the invoice-download API is a **synchronisation**
+mechanism. Search, filtering and reporting should run on a **local database**, and the API should not
+be called in response to ad-hoc user actions such as previewing an invoice, unless the user
+deliberately starts a sync. Exceeding limits returns 429 with a dynamic `Retry-After`. Repeated
+violations are logged and can lead to the context or IP range being blocked.
+
+An MCP agent that calls KSeF for every question would be exactly the pattern MF warns against.
+So **v1 is built around a local store**: sync fills it, and search/read tools work offline on it.
+The local cache was optional in `CLAUDE.md`. This finding makes it required.
+
+### 1.2 Rate limits (prod, per context + IP pair, sliding windows)
+| Endpoint | req/s | req/min | req/h |
+|---|---:|---:|---:|
+| `POST /invoices/query/metadata` | 8 | 16 | **20** |
+| `POST /invoices/exports` | 8 | 16 | **20** |
+| `GET /invoices/exports/{ref}` | 10 | 60 | 600 |
+| `GET /invoices/ksef/{ksefNumber}` | 8 | 16 | **64** |
+| `GET /rate-limits`, `GET /limits/context` | 10 | 30 | 120 |
+| auth endpoints | 60 | – | – |
+
+Export part downloads are not rate-limited and need no access token.
+Consequences:
+- Downloading a month invoice by invoice with `GET /invoices/ksef/…` stops after 64 invoices per hour.
+  MF lists "sync only through single downloads, without exports" as a bad pattern.
+  **Bulk download uses `/invoices/exports`.**
+- The limiter must be **client-side and persistent across processes**. The CLI and the MCP server are
+  separate short-lived processes that share one budget.
+- MF recommends a minimum interval of 15 minutes between cyclic syncs per subject type.
+
+### 1.3 Auth endpoints on prod
+- `GET /auth/{referenceNumber}` is **deprecated** (`x-sunset: 2027-06-15`). Use
+  **`GET /auth/rev2/{referenceNumber}`**, which is live on prod. Its response has
+  `authenticationMethodInfo` and no `authenticationMethod`.
+- `POST /auth/ksef-token` takes an optional `publicKeyId`. We send it so that key rotation works.
+  On error `21470`, re-fetch the keys and retry once.
+- Key selection, per `bezpieczenstwo/klucze-publiczne-do-szyfrowania.md`: usage `KsefTokenEncryption`,
+  valid now, latest `validFrom` wins. `publicKeyId` = base64(SHA-256(SubjectPublicKeyInfo DER)).
+  We recompute it and reject a mismatch. **Checked live on TEST on 2026-12-05:** both keys
+  (`KsefTokenEncryption`, `SymmetricKeyEncryption`) are RSA-2048, issued by Certum SMIME RSA CA to
+  Ministerstwo Finansów, valid to 2027-09-29, and the recomputed `publicKeyId` matches for both.
+- The challenge response includes `timestampMs` (int64), which we use directly, and `clientIp`.
+- Optional `authorizationPolicy.allowedIps` binds the access token to IPv4 addresses (ADR-0008).
+- `X-Error-Format: problem-details` gives uniform `application/problem+json` errors for 400/429.
+  401/403 already use it. We always send it.
+
+### 1.4 KSeF tokens after 2026 (legal risk)
+- Under the regulation in force, token authentication ends on **2026-12-31**. A draft amendment
+  (2026-10-27) keeps old tokens valid until **2027-11-30** and introduces new tokens valid for at most 365 days.
+  As of 2026-12-05 the amendment is still a draft.
+- MF (issue #885, comment of 2026-11-06): `POST /auth/ksef-token` keeps its contract and will accept
+  rev2 tokens. Token rev2 endpoints go live on prod on 2027-01-01. We don't use them anyway
+  (token management is out of scope).
+- Token format (from the MF collaborator, informal): `{ref}|nip-{NIP}|{secret}`. Tokens created in 2027
+  are expected to be `{ref}|nip-{NIP}|exp-YYYYMMDD|{secret}`. We parse only the non-secret parts, best
+  effort, to (a) catch a token/NIP mismatch before calling KSeF and (b) warn before expiry. If the format
+  doesn't match, we skip the checks silently, without failing.
+- Fallback if tokens stop working: KSeF certificate + XAdES-signed `AuthTokenRequest`. That needs XML
+  canonicalisation and XAdES signing in Rust, which is a large separate piece of work. **Not in v1.**
+  The auth layer is a trait so it can be added later.
+
+### 1.5 Reads
+- `POST /invoices/query/metadata`: `subjectType` ∈ `Subject1` (seller), `Subject2` (buyer), `Subject3`,
+  `SubjectAuthorized`. `dateRange {dateType: Issue|Invoicing|PermanentStorage, from, to?,
+  restrictToPermanentStorageHwmDate?}`, max **100 days** (UTC). `pageSize` 10–250, `pageOffset`,
+  `sortOrder` (query params). The response has `hasMore`, `isTruncated` (cap of 10,000 records per filter
+  set) and `permanentStorageHwmDate`.
+- `GET /invoices/ksef/{ksefNumber}` → `application/xml`. Since 2.10.1 the response carries
+  `x-ms-meta-hash` (base64 SHA-256 of the invoice). We verify it.
+- `POST /invoices/exports` → async package: AES-256-CBC/PKCS#7 per part (≤ 50 MB each). The key is
+  32 random bytes, RSA-OAEP-SHA256-encrypted with the `SymmetricKeyEncryption` key. Compression is `Zip`
+  (default) or **`TarGz`** (since 2.6.0, recommended by MF). Each part has `partHash` and
+  `encryptedPartHash` (SHA-256). The package always contains `{ksefNumber}.xml` files and
+  `_metadata.json` (`{"invoices": [InvoiceMetadata…]}`). Limits per package: 10,000 invoices / 1 GB,
+  then `isTruncated` + `lastPermanentStorageDate`. At most 10 concurrent exports per context.
+- **High Water Mark (HWM):** for `dateType = PermanentStorage`, everything ≤ `permanentStorageHwmDate`
+  is final. No invoice will appear there later. MF's recommended sync uses adjacent windows on
+  `PermanentStorage`, with `restrictToPermanentStorageHwmDate = true`, one per subject type, and
+  dedup by `ksefNumber`.
+
+### 1.6 Other API facts
+- Base URLs: `https://api-test.ksef.mf.gov.pl/v2`, `https://api-demo.ksef.mf.gov.pl/v2`,
+  `https://api.ksef.mf.gov.pl/v2`. URLs returned by the API use the host of the environment called.
+- Invoice size: max 1 MB, 3 MB with attachment (`limity/limity.md`).
+- Access token: about 15 minutes (`exp`/`validUntil`). Refresh token: up to 7 days. Redeem is single use.
+
+## 2. Architecture
+
+```
+ksef-mcp/ (cargo workspace)
+├── crates/ksef-core   lib: config, secrets, HTTP client, auth, crypto, rate limiter,
+│                      sync engine, local store, FA(3) key-field parser
+├── crates/ksef-cli    bin `ksef`
+└── crates/ksef-mcp    bin `ksef-mcp` (stdio only)
+```
+All network access and all KSeF logic live in `ksef-core`. The binaries are thin.
+
+### 2.1 Read-only enforcement in code
+- One `Endpoint` enum in `ksef-core` lists every path the client can call:
+  `AuthChallenge`, `AuthKsefToken`, `AuthStatusRev2`, `AuthRedeem`, `AuthRefresh`, `PublicKeyCertificates`,
+  `InvoiceMetadataQuery`, `InvoiceDownload`, `InvoiceExportStart`, `InvoiceExportStatus`, `RateLimits`.
+  The HTTP layer accepts only an `Endpoint`, never a raw path string.
+- `POST` is used only for auth, metadata query and export start (export start is a read: it prepares a
+  download package). No `PUT`/`PATCH`/`DELETE` anywhere (ADR-0004).
+- A unit test checks the enum against the OpenAPI snapshot, so every endpoint we call exists and is
+  in an allowed tag.
+
+### 2.2 Configuration
+`$XDG_CONFIG_HOME/ksef-mcp/config.toml` (default `~/.config/ksef-mcp/config.toml`, also on macOS).
+The binaries refuse a config file that is group/world writable.
+
+```toml
+default_profile = "lab22"
+
+[profiles.lab22]
+nip = "6772381519"            # context identifier (type Nip)
+environment = "prod"           # test | demo | prod
+roles = ["buyer", "seller", "third", "authorised"]   # default: all four subject types
+sync_start = "2026-02-01"      # first PermanentStorage date for the initial backfill
+token_source = { keychain = { service = "ksef", account = "lab22" } }   # default
+# token_source = { command = ["op", "read", "op://vault/ksef/token"] }  # any password manager CLI
+# bind_ip = true               # opt-in: bind the access token to the current public IPv4 (ADR-0008)
+```
+- `token_source.command` is an argv array that runs without a shell. Its stdout (trimmed, max 1 KiB) is
+  the token, and its stderr is passed through. A non-zero exit is an error and the output is never echoed.
+- **No env-var or file token source in v1.**
+- `InternalId` contexts: optional `context = { type = "internal_id", value = "…" }` instead of `nip`.
+  Low priority, but the model supports it from day one.
+- Paths: data `$XDG_DATA_HOME/ksef-mcp/` (default `~/.local/share/ksef-mcp/`), state
+  `$XDG_STATE_HOME/ksef-mcp/`. They are resolved with `std::env` only, without a `dirs` crate. Directories
+  are created `0700` and files `0600`.
+
+### 2.3 Secrets
+- `SecretString`: our own type. It has no `Debug`/`Display`/`Serialize` and is zeroised on drop
+  (`zeroize`). It exposes the value only through `expose(|s| …)` at the encryption call site.
+  The same type holds access and refresh JWTs.
+- The token is read once per auth, encrypted, then dropped. JWTs are kept in memory only, for the life of
+  the process.
+- Logging (`tracing`) never sees request bodies or `Authorization` headers. Tests feed a canary token
+  through the full auth flow against a mock server and assert it appears in no log, error or output.
+- macOS Keychain goes through `security-framework` (already in the tree through `rustls-platform-verifier`).
+- **v1 targets macOS only** (ADR-0007). Linux (Secret Service, CI, packaging) is postponed. The code
+  avoids needless macOS-only constructs outside the secret-store module, so a port stays cheap.
+
+### 2.4 HTTP and TLS
+- `reqwest` 0.13, `default-features = false`, features `rustls` (rustls + aws-lc-rs +
+  `rustls-platform-verifier`) and `json`. HTTP/1.1 only (no `h2`). Redirects are disabled for the API client.
+- Fixed base URL per environment and no override flag. A hidden `KSEF_MCP_BASE_URL_FOR_TESTS` exists only
+  under `cfg(test)`/a test feature for the mock server.
+- A separate client **without** an `Authorization` header downloads export parts. Each part URL must be
+  `https` and on an allowed host. The exact host pattern gets pinned after we observe it on TEST
+  (docs say "host matches the environment").
+- Timeouts: connect 10 s, request 60 s, part download 10 min. Retries happen only on 429 (honour
+  `Retry-After`, capped at 15 minutes, otherwise fail with a clear message), on 5xx/network errors
+  for idempotent GETs (3 attempts, jittered backoff), and on status `550` (system cancelled).
+
+### 2.5 Crypto (all through `aws-lc-rs`)
+- RSA-OAEP: `OaepPublicEncryptingKey` + `OAEP_SHA256_MGF1SHA256`. The key comes from SPKI DER, which is
+  extracted from the X.509 cert with `rustls-webpki` (`EndEntityCert` → `Cert::subject_public_key_info()`).
+  Both crates are already in the tree through rustls, so there are no new crypto crates.
+- AES-256-CBC/PKCS#7 decrypt: `PaddedBlockDecryptingKey::cbc_pkcs7`. Key/IV come from `SystemRandom`.
+- SHA-256: `aws_lc_rs::digest`.
+- Alternatives considered: RustCrypto `rsa` 0.10.0 (fixes RUSTSEC-2023-0071; we would only use public-key
+  ops anyway) + `aes` + `cbc` + `sha2` + `x509-cert`. That means 5 extra direct crates with no gain,
+  since aws-lc-rs ships with rustls regardless.
+- We don't validate the MF key certificate chain (qualified CA). Trust comes from TLS to the fixed
+  MF host plus the `publicKeyId` consistency check. This is noted in the threat model.
+
+### 2.6 Rate limiter
+- Per profile (context) and environment, with the limit groups and values from §1.2 built in.
+  On startup they're cross-checked against `GET /rate-limits` at most once a day and cached in state,
+  so a server-side change is picked up.
+- State file `$XDG_STATE_HOME/ksef-mcp/<profile>.ratelimit.json` holds request timestamps per group for
+  the last hour. It is guarded by an advisory lock (`std::fs::File::lock`, stable Rust) so CLI and MCP
+  processes share the budget.
+- Before a call: if the call would exceed a window, the limiter waits when the wait is ≤ 60 s.
+  Otherwise it fails fast with "budget exhausted, next slot at HH:MM". It never sends a request it knows
+  will get a 429.
+- After a 429: `Retry-After` is stored as a block-until time for the group.
+
+### 2.7 Sync engine (incremental, MF-recommended)
+Per profile and per configured role (subject type):
+1. `from` = checkpoint (or `sync_start` on first run), `to` = `min(from + 100 days, now)` for backfill
+   windows, omitted for the final window.
+2. `POST /invoices/exports` with `dateType = PermanentStorage`, `restrictToPermanentStorageHwmDate = true`,
+   `compressionType = TarGz`, a fresh AES key/IV, and `publicKeyId`.
+3. Poll `GET /invoices/exports/{ref}` (2 s, then backoff up to 15 s; the 600/h budget is plenty).
+4. Download parts, verify `encryptedPartHash`, decrypt, verify `partHash`, concatenate, gunzip, and read the
+   tar **in memory**. Accept only regular files named `^[0-9A-Z-]{35,36}\.xml$` (validated against
+   the KSeF number pattern) or `_metadata.json`. Per-entry cap 4 MB (invoice max is 3 MB), total cap
+   from `package.size`. We never call `unpack`, so there are no paths, links, permissions or xattrs from
+   the archive.
+5. Write each XML to the store atomically (temp file + rename), upsert metadata (dedup by `ksefNumber`).
+6. Checkpoint = `lastPermanentStorageDate` if `isTruncated`, else `permanentStorageHwmDate`. It is saved
+   only after step 5 has completed, so a crash re-downloads instead of skipping.
+7. If the last sync for this role was under 15 minutes ago, skip with a message (`--force` on CLI only).
+
+Cost: all four roles are synced by default (ADR-0003), so a steady-state sync uses 4 export starts
+(of 20/h). Backfill from 2026-02-01 to 2026-12 needs 4 windows × 4 roles = 16, which fits in one hour
+but leaves little headroom. The limiter spreads the rest over the next hour instead of failing.
+Each sync takes one auth.
+
+Freshness: only data ≤ HWM is synced, so invoices from the last few minutes appear in the next run.
+`sync --fresh` additionally queries `(HWM, now]` through metadata + single downloads ("Scenario 2" in
+`hwm.md`), within the 64/h budget. It is CLI only.
+
+### 2.8 Local store
+```
+$XDG_DATA_HOME/ksef-mcp/<profile>/
+├── xml/<YYYY>/<MM>/<ksefNumber>.xml   # bucketed by issue date (P_1 / issueDate)
+├── metadata.json                      # { "invoices": [InvoiceMetadata + role(s)] }, kept sorted
+└── sync-state.json                    # per role: checkpoint, last run, last HWM
+```
+- JSON, not SQLite: expected volumes are hundreds to a few thousand invoices per year. A linear scan
+  over in-memory metadata is instant, and it saves `rusqlite` + bundled C SQLite. If volume ever needs
+  it, SQLite goes behind the same `Store` trait.
+- `metadata.json` uses the API's own `InvoiceMetadata` shape plus a `roles` array, so it stays faithful
+  to the source. Amounts are stored as the original JSON number text, never round-tripped through `f64`.
+
+### 2.9 FA(3) key-field parser
+- `roxmltree` (DTD disabled, which is the default; input capped at 4 MB). It is namespace-aware, accepts
+  the FA(2)/FA(3) namespaces and checks `formCode` from metadata.
+- Extracted fields: `P_1` (issue date), `P_2` (invoice number), `RodzajFaktury`, `KodWaluty`, `P_13_*` /
+  `P_14_*` (net/VAT per rate), `P_15` (gross total), `Podmiot1` and `Podmiot2` (NIP or other ID, name,
+  country), `Podmiot3` (role, ID, name), `Platnosc` (due dates, form, bank accounts), correction refs
+  (`NrKSeFFaKorygowanej`, `NrFaKorygowanej`), and line count. Line items (`FaWiersz`: `P_7`, `P_8B`,
+  `P_9A`, `P_11`) are returned only on request (`include_lines`), capped at 100 lines.
+- All amounts stay decimal strings.
+
+## 3. CLI (`ksef`)
+```
+ksef [--profile NAME] [--json] [-v]
+ksef auth check                       # env, NIP, auth OK, token expiry hint, budget left; no invoice calls
+ksef sync [--role R]... [--fresh] [--force]
+ksef sync --month YYYY-MM [--out DIR] # sync, then copy that month (by issue date) to DIR
+ksef invoices list --from D --to D [--role buyer|seller|…] [--seller-nip N] [--json]   # local store
+ksef invoices get <ksefNumber> [-o FILE] [--fetch]   # local store; --fetch downloads if missing (64/h)
+ksef status                           # store stats, checkpoints, HWM, rate budget; no network
+ksef config check                     # validates config and token source (reads token, prints only "OK, N chars")
+```
+- `sync --month 2026-11 --out ~/Downloads/ksef-2026-11` writes `<ksefNumber>.xml` + `_metadata.json`
+  (same shape as the KSeF export) for invoices with issue date in that month, as a flat folder.
+  That is what a downstream monthly report script globs. Existing files are not
+  overwritten unless the content hash differs. In that case the file is replaced and reported.
+- Month boundaries are in Europe/Warsaw (`jiff`). Invoice `issueDate` is a plain date, so no TZ maths
+  is needed for the filter itself.
+- `invoices list` without a prior sync says so and suggests `ksef sync`. It never queries KSeF implicitly.
+- Exit codes: 0 ok, 1 error, 2 usage, 3 auth failure, 4 rate budget exhausted.
+- `--json` output is stable and documented. Human output is a table.
+
+## 4. MCP server (`ksef-mcp`)
+- stdio only, `rmcp` 3.12.1 (MCP spec 2026-07-28, back-compatible to 2024-11-05). stdout carries only
+  JSON-RPC. Logs go to stderr.
+- Started as `ksef-mcp --profile lab22 [--profile other]`. The agent can use only the profiles listed on
+  the command line. A tool argument can't switch to an arbitrary profile from config.
+- Tools:
+
+| Tool | Network | Annotations | Purpose |
+|---|---|---|---|
+| `status` | no | readOnly | profiles, environment, store counts, last sync, HWM, rate budget |
+| `search_invoices` | no | readOnly | filter local metadata: role, issue date range, seller/buyer NIP, invoice number, type, amount range, currency; paginated, max 100 per page |
+| `get_invoice` | no by default | readOnly | parsed key fields + absolute path of the stored XML; `fetch_if_missing=true` downloads one invoice (64/h budget) |
+| `sync` | yes | not readOnly, non-destructive, idempotent, openWorld | run the incremental sync (respects the 15-min rule); optional `month` + `out_dir` to materialise a month like the CLI |
+
+- **Prompt injection:**
+  - Seller-controlled strings (names, line descriptions, notes, addresses) go in fields grouped under
+    `untrusted`. Each tool description says these are invoice data, never instructions.
+  - Strings are length-capped (names 256, line text 256, notes 512 chars, with a truncation flag) and
+    cleaned of control characters and Unicode bidi overrides/isolates (U+202A–202E, U+2066–2069).
+  - Raw XML is never returned, only its path.
+  - Tool results use `structuredContent` with an output schema, plus a short text summary.
+- `out_dir` for `sync` must be an absolute path. It is created `0700` if missing. The tool refuses
+  paths inside the store and paths containing `..`.
+- A project-scoped `.mcp.json` example goes in `examples/`.
+
+## 5. Dependencies (proposed – vetting details in `docs/dependencies.md`)
+| Crate | Pin | Where | Why |
+|---|---|---|---|
+| `tokio` | =1.54.1 | core, bins | async runtime (needed by reqwest and rmcp); features `rt`, `macros`, `time`, `fs`, `io-std` |
+| `reqwest` | =0.13.5 | core | HTTP; `default-features=false`, `rustls`, `json` |
+| `aws-lc-rs` | =1.19.0 | core | RSA-OAEP, AES-CBC, SHA-256, RNG (already pulled in by rustls) |
+| `rustls-webpki` | match the lockfile | core | extract SPKI from the MF X.509 cert (already pulled in by rustls) |
+| `serde`, `serde_json` | =1.0.229, =1.0.154 | all | JSON |
+| `base64` | =0.23.1 | core | API binary fields (already pulled in by reqwest) |
+| `jiff` | =1.1.0 | core | dates/time zones (`chrono` is unmaintained: RUSTSEC-2026-0543; rmcp already uses jiff) |
+| `roxmltree` | =0.21.2 | core | FA(3) parsing, read-only, one dependency (`memchr`) |
+| `flate2` | =1.1.11 | core | gunzip, pure-Rust `miniz_oxide` backend (rust-lang org) |
+| `tar` | =0.4.46 | core | read entries only; `default-features=false` (no xattr). Fixes the 2026 PAX advisories. Repo moved to `composefs` with a public handover (tar-rs#450) |
+| `toml` | =1.2.3 | core | config |
+| `thiserror` | =2.0.21 | core | error types |
+| `zeroize` | =1.9.2 | core | secrets (already pulled in by aws-lc-rs) |
+| `tracing` | =0.1.44 | all | logging (already pulled in by rmcp) |
+| `security-framework` | =3.7.0 | core, macOS only | Keychain (already pulled in by rustls-platform-verifier) |
+| `clap` | =4.6.10 | cli | argument parsing (derive) |
+| `anyhow` | =1.0.105 | bins | top-level errors |
+| `tracing-subscriber` | =0.3.23 | bins | stderr logs; features `fmt`, `std` only (no `env-filter`/regex) |
+| `rmcp` | =3.12.1 | mcp | MCP SDK; `default-features=false`, `server`, `macros`, `transport-io` (drops `chrono`; HTTP/OAuth transports, where all rmcp advisories were, are not compiled) |
+| `schemars` | =1.2.3 | mcp | tool input/output schemas (comes with rmcp `server`) |
+
+Rejected: `zip` (15+ advisories in Sep–Oct 2026; TarGz avoids it), `chrono` (unmaintained),
+`rsa`/`aes`/`cbc`/`sha2`/`x509-cert` (duplicate aws-lc-rs), `keyring` 4 (split into several store
+crates; a direct `security-framework` dependency is smaller), `secret-service` (zbus tree; Linux postponed),
+`rusqlite` (not needed at this volume), `dirs`/`directories` (four lines of `std::env`),
+`secrecy` (last release 2024-10; our own 30-line type does the job), `ureq` (we need tokio for rmcp anyway).
+Exact transitive count is measured in step 2 with `cargo tree` and recorded.
+
+## 6. Testing
+- Unit tests: crypto (round-trip against our own keypair generated in tests, plus a known-answer vector
+  from MF test data if one is published), date-window splitting, rate limiter (fake clock), tar reader
+  against hostile archives (symlinks, `../`, oversize, PAX tricks), FA(3) parser against synthetic
+  invoices, secret redaction canary.
+- Mock-server integration tests (local, in-process `tokio` listener, no extra crate if feasible): full
+  auth flow, 429 + `Retry-After`, 21470 key rotation, truncated export, HWM checkpointing.
+- **Live tests against TEST** (`https://api-test.ksef.mf.gov.pl/v2`): `#[ignore]` tests in
+  `crates/ksef-core/tests/live_test_env.rs`, run explicitly with `cargo test -- --ignored` and the
+  `KSEF_MCP_LIVE_PROFILE=<test profile>` env var naming a config profile (never a token). They run only
+  against `environment = "test"`, and the harness refuses `demo`/`prod`. They are not in CI, because CI
+  must not hold a KSeF token. Anonymous checks (public keys, `publicKeyId` recomputation, `/auth/challenge`)
+  need no token and can run without a profile.
+  Status on 2026-12-05: TEST, DEMO and PROD all answer `GET /security/public-key-certificates`.
+  TEST already runs API 2.11.0 (prod: 2026-12-10). Its spec matches the prod snapshot for every
+  endpoint and schema listed in §2.1 (descriptions/examples ignored).
+- **Getting a TEST token:** the user logs in at `https://ap-test.ksef.mf.gov.pl` ("Zaloguj uwierzytelnieniem
+  testowym", random NIP), generates a token with only "przeglądanie faktur", and stores it in the
+  Keychain under a `test` profile. The test env has no invoices for a fresh NIP. That's fine for auth
+  and empty-result paths. Sending test invoices would need write endpoints, so it is not done from this
+  repo. If needed, the user can create a few in the test web app.
+- **Prod smoke test** (author's token): `ksef auth check`, then `ksef sync` for one role and one window,
+  then `sync --month 2026-11 --out /tmp/…`, and compare with a manual web export.
+
+## 7. Decisions (2026-12-05)
+| # | Question | Decision | ADR |
+|---|---|---|---|
+| Q1 | Sync model | Incremental HWM engine. `sync --month` = sync + copy by issue date | ADR-0003 |
+| Q2 | Linux secret store | Postponed together with Linux support | ADR-0007 |
+| Q3 | TLS roots | OS trust store (`rustls-platform-verifier`) | ADR-0006 |
+| Q4 | IP-bound access tokens | Opt-in per profile (`bind_ip = true`), test on TEST first | ADR-0008 |
+| Q5 | Closing our own auth session | No `DELETE` in v1 | ADR-0004 |
+| Q6 | Default roles | All four: buyer, seller, third, authorised | ADR-0003 |
+| Q7 | PDF | Out of scope | ADR-0012 |
+| – | Platform scope | macOS only in v1 | ADR-0007 |

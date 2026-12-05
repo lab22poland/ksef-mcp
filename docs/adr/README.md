@@ -1,0 +1,18 @@
+# Architecture decision records
+
+Format and rules: [ADR-0001](0001-record-architecture-decisions.md).
+
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
+| [0002](0002-local-store-no-on-demand-api-reads.md) | Local store; no on-demand KSeF reads | Accepted |
+| [0003](0003-incremental-hwm-sync-via-exports.md) | Incremental HWM sync through exports, TarGz, all four roles | Accepted |
+| [0004](0004-read-only-endpoint-allow-list.md) | Read-only endpoint allow-list; no DELETE in v1 | Accepted |
+| [0005](0005-crypto-aws-lc-rs.md) | Crypto through aws-lc-rs and rustls-webpki | Accepted |
+| [0006](0006-tls-os-trust-store.md) | TLS with the OS trust store | Accepted |
+| [0007](0007-macos-only-v1-and-token-sources.md) | macOS-only v1; Keychain and token_command | Accepted |
+| [0008](0008-auth-ksef-token-rev2-ip-binding.md) | Auth with KSeF token, rev2 status, opt-in IP binding | Accepted |
+| [0009](0009-json-store-not-sqlite.md) | JSON files for the local store, not SQLite | Accepted |
+| [0010](0010-persistent-client-side-rate-limiter.md) | Persistent client-side rate limiter | Accepted |
+| [0011](0011-mcp-stdio-profile-pinning-untrusted-content.md) | MCP: stdio, pinned profiles, untrusted invoice text | Accepted |
+| [0012](0012-pdf-out-of-scope.md) | PDF rendering out of scope | Accepted |

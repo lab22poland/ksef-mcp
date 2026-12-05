@@ -1,0 +1,22 @@
+# Threat model (draft)
+
+## Assets
+- The KSeF token. With „przeglądanie faktur” only, it lets the holder read every invoice of the taxpayer.
+- Access and refresh JWTs, kept in memory.
+- Invoice data: business partners, amounts, bank accounts.
+
+## Threats and mitigations
+| Threat | Mitigation |
+|---|---|
+| Token leak via logs, errors, CLI args, shell history | Token comes only from a secret store or `token_command`. A redacting `Secret` type with no `Debug`/`Display`. Never passed as an argument. |
+| Malicious or compromised dependency (supply chain) | Minimal, vetted dependencies (`docs/dependencies.md`), exact pins, committed `Cargo.lock`, `cargo deny` (sources: crates.io only; licences; advisories; bans), `cargo audit`, CI actions pinned to commit SHAs. |
+| Write operations performed by an agent | Write endpoints are not implemented. The HTTP layer accepts only a closed `Endpoint` enum, with no PUT/PATCH/DELETE (ADR-0004). Users are told to create read-only tokens, so KSeF itself rejects writes. |
+| Prompt injection from invoice text fields | MCP returns structured fields, labels free text as untrusted, caps lengths, returns raw XML only as a file path. |
+| MITM | TLS via rustls with the OS trust store (`rustls-platform-verifier`, ADR-0006), no CA bypass flags, fixed per-environment base URLs, redirects disabled. Export part URLs must be https on an allowed host and get no `Authorization` header. |
+| Leaked access JWT | Kept in memory only, about 15 min lifetime. Optional binding to the current public IPv4 via `authorizationPolicy` (ADR-0008). |
+| API abuse leading to an MF block | Persistent client-side rate limiter shared by all processes, honours `Retry-After`, never sends a request it knows will exceed a limit (ADR-0010). |
+| Wrong environment (prod vs test) | Environment is explicit in the profile and shown in `ksef auth check` output. |
+| Local data exposure | Downloaded XML and caches go only where the user asks (`--out`) or to the XDG data dir, never to the repo. |
+
+## Out of scope for v1
+Sending invoices, permissions, certificates, token management, offline mode, PDF rendering, HTTP/SSE MCP transport.
