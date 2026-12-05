@@ -1,6 +1,6 @@
 # ksef-mcp – design (v1)
 
-Status: **accepted** (2026-12-05). Nothing here is implemented yet.
+Status: **accepted** (2026-12-05). Implementation is in progress (work-plan step 4).
 Decisions are recorded as ADRs in `docs/adr/`. Section 7 lists the decisions made on 2026-12-05.
 Sources: prod OpenAPI snapshot `docs/upstream/openapi-prod-2026-12-05.json` (API 2.10.1, build
 2.10.1-pr-20261202.1), `api-changelog.md` (2.11.0 lands on prod 2026-12-10), ksef-docs `main`
@@ -212,9 +212,10 @@ Implemented in `ksef-core/src/ratelimit.rs` (ADR-0010, ADR-0013).
   retried once if the block is ≤ 60 s, otherwise the 429 is returned.
 
 ### 2.7 Sync engine (incremental, MF-recommended)
-Per profile and per configured role (subject type):
-1. `from` = checkpoint (or `sync_start` on first run), `to` = `min(from + 100 days, now)` for backfill
-   windows, omitted for the final window.
+Implemented in `ksef-core/src/sync.rs` (`sync::run`). Per profile and per configured role (subject type):
+1. `from` = checkpoint (or `sync_start` at 00:00 Europe/Warsaw on first run), `to` = `from + 99 days`
+   while that is before now (backfill windows; the API allows 100 days per range), omitted for the
+   final window (ADR-0014).
 2. `POST /invoices/exports` with `dateType = PermanentStorage`, `restrictToPermanentStorageHwmDate = true`,
    `compressionType = TarGz`, a fresh AES key/IV, and `publicKeyId`.
 3. Poll `GET /invoices/exports/{ref}` (2 s, then backoff up to 15 s; the 600/h budget is plenty).
@@ -226,9 +227,17 @@ Per profile and per configured role (subject type):
    metadata. An empty export has no parts and no `_metadata.json`. We never call `unpack`, so there
    are no paths, links, permissions or xattrs from the archive.
 5. Write each XML to the store atomically (temp file + rename), upsert metadata (dedup by `ksefNumber`).
-6. Checkpoint = `lastPermanentStorageDate` if `isTruncated`, else `permanentStorageHwmDate`. It is saved
-   only after step 5 has completed, so a crash re-downloads instead of skipping.
-7. If the last sync for this role was under 15 minutes ago, skip with a message (`--force` on CLI only).
+6. Checkpoint (ADR-0014): `lastPermanentStorageDate` if `isTruncated` (it must move past `from`);
+   for a complete bounded window `min(to, permanentStorageHwmDate)`, and the role is done if the HWM
+   is at or before `to`; for the complete final window `permanentStorageHwmDate`, and the role is
+   done. Status 420 ("nothing new") also ends the role. The checkpoint never moves back and is saved
+   after every window, only after step 5 has completed, so a crash re-downloads instead of skipping.
+7. If the last complete sync of this role finished under 15 minutes ago, skip it (`--force` on CLI
+   only). A role that stopped part-way has no new "last run", so a rerun resumes at once.
+8. A used-up rate budget (429 or the local limiter) or any other error stops the sync: the role
+   reports "stopped" with its saved checkpoint and the remaining roles "not started".
+9. One auth per sync, and only if some role is due; `limits::cross_check_if_due` runs right after it.
+   The store's `sync.lock` (exclusive, non-blocking) keeps two processes from syncing one profile.
 
 Cost: all four roles are synced by default (ADR-0003), so a steady-state sync uses 4 export starts
 (of 20/h). Backfill from 2026-02-01 to 2026-12 needs 4 windows × 4 roles = 16, which fits in one hour
@@ -243,14 +252,25 @@ Freshness: only data ≤ HWM is synced, so invoices from the last few minutes ap
 ```
 $XDG_DATA_HOME/ksef-mcp/<profile>/
 ├── xml/<YYYY>/<MM>/<ksefNumber>.xml   # bucketed by issue date (P_1 / issueDate)
-├── metadata.json                      # { "invoices": [InvoiceMetadata + role(s)] }, kept sorted
-└── sync-state.json                    # per role: checkpoint, last run, last HWM
+├── metadata.json                      # {"version":1,"invoices":[{"roles":[…],"metadata":{InvoiceMetadata}}]}
+├── sync-state.json                    # NIP, environment; per role: checkpoint, last run, last HWM, last export
+└── sync.lock                          # held while a sync writes
 ```
+Implemented in `ksef-core/src/store.rs` (`Store` trait, `JsonStore`).
 - JSON, not SQLite: expected volumes are hundreds to a few thousand invoices per year. A linear scan
   over in-memory metadata is instant, and it saves `rusqlite` + bundled C SQLite. If volume ever needs
   it, SQLite goes behind the same `Store` trait.
-- `metadata.json` uses the API's own `InvoiceMetadata` shape plus a `roles` array, so it stays faithful
-  to the source. Amounts are stored as the original JSON number text, never round-tripped through `f64`.
+- `metadata.json` keeps each `InvoiceMetadata` object from `_metadata.json` byte for byte
+  (`serde_json` feature `raw_value`), next to a `roles` array, so it stays faithful to the source.
+  Amounts keep their original JSON number text and are never round-tripped through `f64`. Only
+  `ksefNumber`, `issueDate` and `permanentStorageDate` are parsed. Entries are deduplicated by KSeF
+  number, sorted, one per line; the newest metadata wins and roles accumulate. `arbitrary_precision`
+  was rejected: it is a workspace-wide feature, and rmcp uses many `#[serde(untagged)]` enums
+  (including JSON-RPC ids), which that feature is known to break.
+- Writes go XML first, then `metadata.json`, then `sync-state.json`, each atomically. An existing XML
+  with different content is replaced and counted as `replaced_xml`.
+- `sync-state.json` records the profile's NIP and environment. A store that belongs to another NIP or
+  environment is refused, so renaming a profile can't mix TEST and prod data.
 
 ### 2.9 FA(3) key-field parser
 - `roxmltree` (DTD disabled, which is the default; input capped at 4 MB). It is namespace-aware, accepts
@@ -375,3 +395,5 @@ Exact transitive count is measured in step 2 with `cargo tree` and recorded.
 | Q7 | PDF | Out of scope | ADR-0012 |
 | – | Platform scope | macOS only in v1 | ADR-0007 |
 | – | Rate limiter wait threshold and server limits | One 60 s threshold; reported limits only lower the built-in ones | ADR-0013 |
+| – | Checkpoint after a bounded backfill window | `min(to, HWM)`; 99-day windows | ADR-0014 |
+| – | Amounts in `metadata.json` | Original text via `serde_json` `raw_value`; entries `{roles, metadata}` | – |

@@ -140,3 +140,20 @@ Additional sources:
   (`przyrostowe-pobieranie-faktur.md`, „Pobieranie i przetwarzanie paczek").
 - ksef-api#158: consecutive truncated packages can overlap (invoices with the same
   `PermanentStorage` date as `lastPermanentStorageDate`), so the store must dedup by `ksefNumber`.
+
+## Update 2026-12-05 (step 4, local store and sync engine)
+- The export request uses `InvoiceQueryFilters`, whose `dateRange` allows at most 100 days (UTC), so
+  a backfill from `sync_start` needs bounded windows (`to` set). `to` may be omitted only when `from`
+  is less than 100 days ago (it then defaults to now).
+- `przyrostowe-pobieranie-faktur.md` defines the end of a window as `dateRange.to` if given, else the
+  HWM, but tells callers to continue from `PermanentStorageHwmDate` after a complete package without
+  saying which wins when both are set. For a bounded window the HWM is global (close to now), so
+  continuing from it would skip `(to, HWM]`. ADR-0014: continue from `min(to, HWM)`.
+- Live TEST run of the sync engine (roles Subject1 and Subject2, `sync_start` 30 days back, one
+  export per role): both empty (200, no parts), checkpoint = HWM, which was about two minutes before
+  the request this time (seconds in the earlier run). A second run right away was skipped by the
+  15-minute rule without authenticating.
+- `serde_json` `arbitrary_precision` is a workspace-wide feature; rmcp 3.12.1 has 35
+  `#[serde(untagged)]` uses (including `NumberOrString` for JSON-RPC ids), and buffered untagged or
+  flattened deserialisation is a known weak spot of that feature. `raw_value` is additive and keeps
+  each metadata object byte for byte.

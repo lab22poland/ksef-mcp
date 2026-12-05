@@ -1,6 +1,7 @@
 # ADR-0003: Incremental HWM sync through exports, TarGz, all four roles
 
-- **Status:** Accepted (2026-12-05, decided by the maintainer)
+- **Status:** Accepted (2026-12-05, decided by the maintainer); partly superseded by
+  [ADR-0014](0014-checkpoint-after-bounded-backfill-windows.md) (checkpoint after a complete package)
 - **Date:** 2026-12-05
 
 ## Context

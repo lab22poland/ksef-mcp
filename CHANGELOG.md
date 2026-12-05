@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Local invoice store in `ksef-core` (`store` module, ADR-0009) under
+  `$XDG_DATA_HOME/ksef-mcp/<profile>/`: invoice XML bucketed by issue date
+  (`xml/<YYYY>/<MM>/<ksefNumber>.xml`), `metadata.json` with each KSeF `InvoiceMetadata` kept byte for
+  byte (amounts keep their original number text) plus the roles it was exported under, deduplicated
+  by KSeF number, and `sync-state.json` with per-role checkpoints. Atomic writes, `0700`/`0600`.
+  A store that belongs to another NIP or environment is refused, and a lock file stops two processes
+  from syncing one profile at once.
+- Incremental sync engine (`sync` module, ADR-0003, ADR-0014): per role, `PermanentStorage` exports
+  restricted to the HWM, 99-day backfill windows from `sync_start` (00:00 Europe/Warsaw), checkpoint
+  saved after every stored package, overlapping truncated packages deduplicated, roles synced less
+  than 15 minutes ago skipped unless forced, and a clean stop with checkpoints kept when the rate
+  budget runs out. It authenticates once, and only if some role is due.
+- ADR-0014: checkpoint after bounded backfill windows; 99-day windows.
+- Live TEST check of the sync engine into a temporary store (`sync_engine_into_a_temporary_store`).
 - Invoice export pipeline in `ksef-core` (`export` module): starts a `PermanentStorage` export with
   `restrictToPermanentStorageHwmDate`, TarGz and a fresh AES-256 key wrapped with the MF
   `SymmetricKeyEncryption` key; polls the status (refreshing the access token when needed); treats
@@ -58,3 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unit tests with an in-process mock KSeF server, and ignored live tests against the TEST environment.
 - GitHub Actions CI on macOS: fmt, clippy with `-D warnings`, tests, `cargo deny`, `cargo audit`,
   actions pinned to commit SHAs, weekly advisory run.
+
+### Changed
+- `serde_json` is built with its `raw_value` feature (no new crates).
+- `docs/design.md` §2.7–2.8 describe the implemented store and sync engine; ADR-0003 is partly
+  superseded by ADR-0014.

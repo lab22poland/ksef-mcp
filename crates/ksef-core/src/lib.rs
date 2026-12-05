@@ -15,6 +15,8 @@ pub mod limits;
 pub mod paths;
 pub mod ratelimit;
 pub mod secret;
+pub mod store;
+pub mod sync;
 pub mod token;
 
 #[cfg(test)]

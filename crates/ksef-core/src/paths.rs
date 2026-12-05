@@ -1,5 +1,6 @@
 //! Per-user directories (design §2.2), resolved with `std::env` only.
 //!
+//! Data: `$XDG_DATA_HOME/ksef-mcp/` (default `~/.local/share/ksef-mcp/`), the local invoice store.
 //! State: `$XDG_STATE_HOME/ksef-mcp/` (default `~/.local/state/ksef-mcp/`).
 //! Directories are created `0700` and files `0600`.
 
@@ -33,6 +34,19 @@ pub fn state_dir() -> io::Result<PathBuf> {
         io::Error::new(
             io::ErrorKind::NotFound,
             "cannot locate the state directory: set HOME or XDG_STATE_HOME",
+        )
+    })
+}
+
+/// Data directory: the local invoice store, one subdirectory per profile (ADR-0009).
+///
+/// # Errors
+/// [`io::ErrorKind::NotFound`] if neither `XDG_DATA_HOME` nor `HOME` is an absolute path.
+pub fn data_dir() -> io::Result<PathBuf> {
+    xdg_dir("XDG_DATA_HOME", ".local/share").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "cannot locate the data directory: set HOME or XDG_DATA_HOME",
         )
     })
 }

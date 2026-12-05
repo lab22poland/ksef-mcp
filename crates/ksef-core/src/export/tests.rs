@@ -13,7 +13,7 @@ const KSEF_1: &str = "5265877635-20261101-0100001AF629-AF";
 const KSEF_2: &str = "5265877635-20261102-0100001AF630-B0";
 const EXPORT_REF: &str = "20261205-EH-1B6C9EB000-4B15D3AEB9-89";
 
-fn sha_b64(data: &[u8]) -> String {
+pub(crate) fn sha_b64(data: &[u8]) -> String {
     B64.encode(digest::digest(&digest::SHA256, data))
 }
 
@@ -37,7 +37,7 @@ fn header(name: &[u8], kind: tar::EntryType, size: u64) -> tar::Header {
 }
 
 /// Builds a TarGz archive from `(name, type, data)` entries.
-fn tar_gz(entries: &[(&[u8], tar::EntryType, &[u8])]) -> Vec<u8> {
+pub(crate) fn tar_gz(entries: &[(&[u8], tar::EntryType, &[u8])]) -> Vec<u8> {
     let mut b = tar::Builder::new(Vec::new());
     for (name, kind, data) in entries {
         let h = header(name, *kind, data.len() as u64);
@@ -236,7 +236,7 @@ fn package_key_round_trip_and_wrapping() {
     assert!(format!("{key:?}").contains(".."));
 }
 
-fn unwrap_key(
+pub(crate) fn unwrap_key(
     private: &OaepPrivateDecryptingKey,
     info: &serde_json::Value,
 ) -> ([u8; 32], [u8; 16]) {
@@ -256,7 +256,7 @@ fn unwrap_key(
     )
 }
 
-fn encrypt(key_iv: &([u8; 32], [u8; 16]), plain: &[u8]) -> Vec<u8> {
+pub(crate) fn encrypt(key_iv: &([u8; 32], [u8; 16]), plain: &[u8]) -> Vec<u8> {
     let key = UnboundCipherKey::new(&AES_256, &key_iv.0).expect("key");
     let key = PaddedBlockEncryptingKey::cbc_pkcs7(key).expect("key");
     let mut data = plain.to_vec();

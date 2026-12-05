@@ -2,6 +2,7 @@
 //!
 //! Anonymous checks:   cargo test -p ksef-core --test live_test_env -- --ignored anonymous
 //! With a token:       KSEF_MCP_LIVE_PROFILE=test cargo test -p ksef-core --test live_test_env -- --ignored
+//! Sync engine only:   KSEF_MCP_LIVE_PROFILE=test cargo test -p ksef-core --test live_test_env -- --ignored --nocapture sync_engine
 //!
 //! `KSEF_MCP_LIVE_PROFILE` names a profile in the normal configuration file (never a token).
 //! The profile must use `environment = "test"`; anything else is refused.
@@ -11,6 +12,8 @@ use std::net::Ipv4Addr;
 use ksef_core::auth::{self, AuthOptions};
 use ksef_core::crypto::{self, KeyUsage, PublicKeyCertificate};
 use ksef_core::http::{ApiClient, ApiError};
+use ksef_core::store::{JsonStore, Store as _};
+use ksef_core::sync::{self, RoleOutcome, SyncPlan};
 use ksef_core::{Config, Endpoint, Environment, RateLimiter, Role, export, limits, token};
 
 /// A TEST client that spends the rate budget of `profile` (the anonymous test uses the
@@ -178,4 +181,100 @@ async fn export_recent_window() {
         .await
         .expect("package downloads and checks out");
     eprintln!("{package:?}");
+}
+
+#[tokio::test]
+#[ignore = "talks to the live KSeF TEST environment, reads a token and spends one export request per role"]
+async fn sync_engine_into_a_temporary_store() {
+    let Ok(name) = std::env::var("KSEF_MCP_LIVE_PROFILE") else {
+        eprintln!("KSEF_MCP_LIVE_PROFILE not set; skipping");
+        return;
+    };
+    let config = Config::load(&Config::default_path().expect("path")).expect("config");
+    let profile = config.profile(Some(&name)).expect("profile").clone();
+    assert_eq!(
+        profile.environment,
+        Environment::Test,
+        "live tests run only against the TEST environment"
+    );
+
+    // Optional: KSEF_MCP_LIVE_ROLES (comma-separated, default "seller,buyer") and
+    // KSEF_MCP_LIVE_DAYS (1..=98, default 30): sync_start is that many days ago, so each role
+    // needs exactly one export.
+    let roles: Vec<Role> = std::env::var("KSEF_MCP_LIVE_ROLES")
+        .unwrap_or_else(|_| "seller,buyer".into())
+        .split(',')
+        .map(|r| match r.trim() {
+            "seller" => Role::Seller,
+            "buyer" => Role::Buyer,
+            "third" => Role::Third,
+            "authorised" => Role::Authorised,
+            other => panic!("unknown role {other:?}"),
+        })
+        .collect();
+    let days: i64 = std::env::var("KSEF_MCP_LIVE_DAYS")
+        .ok()
+        .and_then(|d| d.parse().ok())
+        .filter(|d| (1..=98).contains(d))
+        .unwrap_or(30);
+    let today = jiff::Timestamp::now()
+        .in_tz("Europe/Warsaw")
+        .expect("tz")
+        .date();
+    let plan = SyncPlan {
+        roles,
+        sync_start: today
+            .checked_sub(jiff::Span::new().days(days))
+            .expect("date"),
+        force: false,
+    };
+
+    let dir = std::env::temp_dir().join(format!("ksef-mcp-live-sync-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = JsonStore::in_dir(&dir, &profile);
+    let api = test_api(&profile.name);
+    let parts = export::PartDownloader::new(Environment::Test).expect("downloader");
+    let authenticate = || async {
+        let token = token::read_token(&profile).expect("token");
+        Ok(auth::authenticate(&api, &profile.nip, &token, AuthOptions::default()).await?)
+    };
+
+    let report = sync::run(&api, &parts, &store, &plan, authenticate)
+        .await
+        .expect("sync runs");
+    for (role, outcome) in &report.roles {
+        eprintln!(
+            "{}: {}",
+            role.api_subject_type(),
+            serde_json::to_string(&sync::RoleSummary::from(outcome)).expect("json")
+        );
+        assert!(
+            matches!(outcome, RoleOutcome::Synced { .. }),
+            "{role:?} did not finish: {outcome:?}"
+        );
+    }
+    let state = store.sync_state().expect("state");
+    eprintln!(
+        "sync-state.json:\n{}",
+        serde_json::to_string_pretty(&state).expect("json")
+    );
+    eprintln!(
+        "stored invoices: {}",
+        store.invoices().expect("store").len()
+    );
+
+    // A second run right away is skipped by the 15-minute rule, without authenticating.
+    let again = sync::run(&api, &parts, &store, &plan, || async {
+        panic!("the second run must not authenticate")
+    })
+    .await
+    .expect("second run");
+    assert!(!again.authenticated);
+    assert!(
+        again
+            .roles
+            .iter()
+            .all(|(_, o)| matches!(o, RoleOutcome::Skipped { .. }))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

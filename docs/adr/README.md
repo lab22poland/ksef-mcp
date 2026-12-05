@@ -6,7 +6,7 @@ Format and rules: [ADR-0001](0001-record-architecture-decisions.md).
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002](0002-local-store-no-on-demand-api-reads.md) | Local store; no on-demand KSeF reads | Accepted |
-| [0003](0003-incremental-hwm-sync-via-exports.md) | Incremental HWM sync through exports, TarGz, all four roles | Accepted |
+| [0003](0003-incremental-hwm-sync-via-exports.md) | Incremental HWM sync through exports, TarGz, all four roles | Accepted, partly superseded by 0014 |
 | [0004](0004-read-only-endpoint-allow-list.md) | Read-only endpoint allow-list; no DELETE in v1 | Accepted |
 | [0005](0005-crypto-aws-lc-rs.md) | Crypto through aws-lc-rs and rustls-webpki | Accepted |
 | [0006](0006-tls-os-trust-store.md) | TLS with the OS trust store | Accepted |
@@ -17,3 +17,4 @@ Format and rules: [ADR-0001](0001-record-architecture-decisions.md).
 | [0011](0011-mcp-stdio-profile-pinning-untrusted-content.md) | MCP: stdio, pinned profiles, untrusted invoice text | Accepted |
 | [0012](0012-pdf-out-of-scope.md) | PDF rendering out of scope | Accepted |
 | [0013](0013-rate-limiter-wait-threshold-and-server-limits.md) | One 60-second wait threshold; server limits only lower the built-in ones | Accepted |
+| [0014](0014-checkpoint-after-bounded-backfill-windows.md) | Checkpoint after bounded backfill windows; 99-day windows | Accepted |
