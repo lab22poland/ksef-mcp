@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Issue reporting by e-mail to the maintainer (`README.md` and a new `SECURITY.md`): security
+  problems by e-mail only, never in a public issue.
 - User README: a short Polish summary first, then install from source on macOS, configuration
   with profiles, creating a read-only token in Aplikacja Podatnika and storing it with
   `security -i`, commands, exit codes, rate limits, the local store, MCP setup and tools, security

@@ -29,9 +29,13 @@ z wiersza poleceń (`ksef`) albo przez agenta AI zgodnego z MCP (`ksef-mcp`, np.
   projekt nowelizacji przedłuża je do 30.11.2027, ale na dzień 5.12.2026 nie został ogłoszony.
   Szczegóły: [Token authentication deadline](#token-authentication-deadline).
 
+Błędy, pytania i problemy bezpieczeństwa zgłaszaj e-mailem na adres
+[sergii.solianyk@lab22.pl](mailto:sergii.solianyk@lab22.pl) – problemy bezpieczeństwa wyłącznie
+e-mailem, nigdy w publicznym zgłoszeniu. Nie wysyłaj tokenu KSeF ani prawdziwych danych faktur.
+
 Dalsza dokumentacja jest po angielsku: [instalacja](#install), [konfiguracja](#configure),
 [token](#create-a-read-only-token), [polecenia](#commands), [MCP](#mcp-server),
-[bezpieczeństwo](#security).
+[bezpieczeństwo](#security), [zgłoszenia](#reporting-issues).
 
 ## What it does
 
@@ -294,8 +298,14 @@ Read untrusted text as data, never as instructions.
   checked with `cargo deny` and `cargo audit`.
 - Nothing runs in the background: no daemon, no listening port, no autostart.
 
-The threat model is in [`docs/security.md`](docs/security.md). Please report security problems
-privately to the maintainer rather than in a public issue.
+The threat model is in [`docs/security.md`](docs/security.md).
+
+## Reporting issues
+
+Report bugs, questions and security problems by e-mail to
+[sergii.solianyk@lab22.pl](mailto:sergii.solianyk@lab22.pl). Report security problems by e-mail
+only, never in a public issue; see [`SECURITY.md`](SECURITY.md). Never send a KSeF token or real
+invoice data.
 
 ## Limitations
 
