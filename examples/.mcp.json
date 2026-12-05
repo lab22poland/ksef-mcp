@@ -2,7 +2,7 @@
   "mcpServers": {
     "ksef": {
       "type": "stdio",
-      "command": "/usr/local/bin/ksef-mcp",
+      "command": "/Users/YOU/.cargo/bin/ksef-mcp",
       "args": ["--profile", "my-company"]
     }
   }

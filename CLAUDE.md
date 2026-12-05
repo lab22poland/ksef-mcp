@@ -7,7 +7,9 @@ work for any taxpayer (any NIP, any environment), not just its author.
 Chat with the user in Polish. Write everything in the repo in **British English** (spelling,
 e.g. "behaviour", "licence" as a noun, "synchronise", "-ise" verbs): code, comments, docs, commit
 messages, changelog. Exceptions: identifiers and names fixed by others (crate names and APIs such as
-`zeroize`, KSeF field names, the MIT "LICENSE" file name), and Polish text quoted from MF sources.
+`zeroize`, KSeF field names, the MIT "LICENSE" file name), Polish text quoted from MF sources,
+and the Polish summary at the top of `README.md` (the user asked for it first, since the tool is for
+Polish taxpayers; keep it in line with the English text).
 
 ## Hard rules
 - **Read-only.** v1 implements only authentication plus invoice reads: metadata query, single invoice
@@ -102,6 +104,8 @@ Key points:
    manual web export byte for byte) done. Step 4 is complete.
 5. README for users: install (macOS), config, token creation in Aplikacja Podatnika („Tokeny” →
    „Generuj token” → only „przeglądanie faktur”), security notes, limitations. Then the release checklist.
+   Status 2026-12-05: `README.md` (Polish summary first, install from source only) and
+   `docs/release.md` (first version 0.1.0, ends at a local annotated tag) written. Step 5 is complete.
 
 ## Git, commits and changelog
 - Commit identity for this repo: the user's `@lab22.pl` address (set in the local git config). Publishing

@@ -221,3 +221,22 @@ four roles, `sync_start` 2026-02-01, empty store):
   four roles without authenticating (`authenticated: false`); `search_invoices` (issue dates in
   November) returned 8 with pagination; `get_invoice` on the correction returned the parsed details
   with seller text under `untrusted`.
+
+## Update 2026-12-05 (step 5, before the README)
+- **Token authentication after 2026-12-31:** no source found that the amendment of the KSeF
+  regulation (RCL legislative work list no. 138/2026, draft of late October 2026) has been published
+  in Dziennik Ustaw. Articles up to early December 2026 still call it a draft: tokens generated in
+  2026 would work until 2027-11-30, new tokens for at most 365 days, the extension of existing tokens
+  in force from 2026-12-31. Until it is published, the regulation in force ends token auth on
+  2026-12-31. ksef-docs `tokeny-ksef.md` says nothing about expiry. The README states this as of
+  2026-12-05; `docs/release.md` re-checks it before each release.
+- **API changelog:** the latest version is 2.11.0 (TEST 2026-12-02, DEMO 2026-12-08, prod
+  2026-12-10): certificates limited to one context, internal IDs, seal auth to its own InternalId,
+  `GET /tokens/limits`. Nothing about exports, metadata, single downloads, rate limits or
+  `POST /auth/ksef-token`. 2.10.1 (prod 2026-12-01) adds the download headers we already verify.
+- **Crates (crates.io, 2026-12-05):** `rustls` 0.23.48, `rustls-webpki` 0.103.17,
+  `rustls-platform-verifier` 0.7.1 and `rmcp` 3.12.1 are the latest stable releases and the ones in
+  `Cargo.lock`.
+- **Aplikacja Podatnika addresses:** prod https://ap.ksef.mf.gov.pl (MF user manual, August 2026),
+  TEST https://ap-test.ksef.mf.gov.pl.
+

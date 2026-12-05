@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- User README: a short Polish summary first, then install from source on macOS, configuration
+  with profiles, creating a read-only token in Aplikacja Podatnika and storing it with
+  `security -i`, commands, exit codes, rate limits, the local store, MCP setup and tools, security
+  notes and limitations (including the token authentication deadline of 2026-12-31).
+- Release checklist (`docs/release.md`), ending at a local annotated tag.
 - MCP server `ksef-mcp --profile NAME [--profile …]` (stdio, design §4, ADR-0011) with four tools:
   - `status`: store statistics, per-role checkpoints, next allowed sync and rate budget of the
     pinned profiles, without any network call;
@@ -111,6 +116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   actions pinned to commit SHAs, weekly advisory run.
 
 ### Changed
+- `examples/.mcp.json` points at `~/.cargo/bin/ksef-mcp` (written out in full), where
+  `cargo install` puts the binary.
 - Removed the `sync --fresh` and `invoices get --fetch` options before they were implemented; reading
   KSeF outside HWM exports (and MCP `get_invoice fetch_if_missing`) is deferred beyond v1.
 - `SyncError::is_rate_limit` also covers rate limits hit while authenticating or refreshing the
@@ -123,6 +130,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   superseded by ADR-0014.
 
 ### Fixed
+- The README no longer mentions the Linux Secret Service: v1 supports macOS only (ADR-0007).
 - Line items of FA(2)/FA(3) corrections now carry `before_correction` (`FaWiersz/StanPrzed`), in
   the parser, `ksef invoices get --lines` (`[before correction]`) and MCP `get_invoice`. Corrections
   that list the state before and after as separate rows showed two identical-looking rows before
