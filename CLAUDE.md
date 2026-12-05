@@ -69,8 +69,10 @@ Key points:
   Main risk: token auth is legally limited to 2026-12-31 unless the draft amendment is published.
 - **No on-demand KSeF reads (ADR-0002).** MF says the download API is for syncing to a local store.
   Search and read tools work on the local store. Only an explicit sync talks to KSeF in bulk.
-- **Sync (ADR-0003):** incremental exports by `PermanentStorage` date with HWM checkpoints, TarGz,
-  per role. `ksef sync --month YYYY-MM --out DIR` copies that month (by issue date) as flat
+- **Sync (ADR-0003, ADR-0014, ADR-0015):** incremental exports by `PermanentStorage` date with HWM
+  checkpoints, TarGz, per role, 99-day backfill windows. KSeF caps the HWM of a bounded window at
+  `to`, so only an HWM before `to` ends a role. `sync --fresh` / `--fetch` are deferred post-v1.
+  `ksef sync --month YYYY-MM --out DIR` copies that month (by issue date) as flat
   `<ksefNumber>.xml` + `_metadata.json`.
 - **Rate limits (ADR-0010):** prod metadata 20/h, export 20/h, single download 64/h. Persistent
   client-side limiter shared by all processes. Never knowingly exceed a limit.
@@ -95,6 +97,8 @@ Key points:
    Status 2026-12-05: auth, refresh and IP binding verified on TEST; `ksef auth check` passes on
    prod. The one-month sync moves to step 4 together with the sync engine.
 4. Sync engine and local store, CLI commands, then the MCP server and a project-scoped `.mcp.json` example.
+   Status 2026-12-05: milestones 1–4 done (rate limiter, export pipeline, store + sync engine, FA(3)
+   parser + CLI). Next: milestone 5 (MCP tools), then 6 (prod check of one month).
 5. README for users: install (macOS), config, token creation in Aplikacja Podatnika („Tokeny” →
    „Generuj token” → only „przeglądanie faktur”), security notes, limitations. Then the release checklist.
 

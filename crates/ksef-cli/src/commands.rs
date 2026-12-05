@@ -10,9 +10,9 @@ use serde::Serialize;
 
 use crate::Cli;
 
-const TRUNCATION_HINT: &str = "the stored token looks cut short (macOS `security add-generic-password -w` prompts keep only 128 characters). Store it again without the prompt: printf 'add-generic-password -U -s <service> -a <account> -w \"%s\"\\n' \"$(pbpaste)\" | security -i; pbcopy < /dev/null";
+pub(crate) const TRUNCATION_HINT: &str = "the stored token looks cut short (macOS `security add-generic-password -w` prompts keep only 128 characters). Store it again without the prompt: printf 'add-generic-password -U -s <service> -a <account> -w \"%s\"\\n' \"$(pbpaste)\" | security -i; pbcopy < /dev/null";
 
-fn load_config() -> anyhow::Result<Config> {
+pub(crate) fn load_config() -> anyhow::Result<Config> {
     let path = Config::default_path()?;
     Ok(Config::load(&path)?)
 }

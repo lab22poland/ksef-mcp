@@ -80,12 +80,24 @@ pub enum StoreError {
     /// The package metadata is unusable.
     #[error("export package metadata: {0}")]
     Package(String),
+    /// A stored invoice cannot be read as FA(2)/FA(3).
+    #[error("invoice {ksef_number}: {source}")]
+    Invoice {
+        /// KSeF number.
+        ksef_number: String,
+        /// Why.
+        source: crate::fa::FaError,
+    },
 }
 
 /// Sync progress of one role.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoleState {
+    /// `sync_start` of the profile when this role was first synced. A later, earlier
+    /// `sync_start` is not backfilled (see [`crate::sync::start_gaps`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_start: Option<jiff::civil::Date>,
     /// Start of the next export window (`PermanentStorage` date). `None` before the first sync.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<jiff::Timestamp>,
@@ -152,6 +164,53 @@ pub struct StoredInvoice {
     pub metadata: Box<RawValue>,
     /// Absolute path of the stored XML.
     pub xml_path: PathBuf,
+}
+
+impl StoredInvoice {
+    /// Key fields of the stored metadata.
+    ///
+    /// # Errors
+    /// [`StoreError::Corrupt`] if the stored metadata lacks a field the summary needs.
+    pub fn summary(&self) -> Result<crate::metadata::Summary, StoreError> {
+        crate::metadata::summarise(&self.metadata).map_err(|e| StoreError::Corrupt {
+            path: self.xml_path.clone(),
+            message: format!("metadata of {}: {e}", self.ksef_number),
+        })
+    }
+
+    /// Reads the stored XML and parses its key fields (design §2.9). The schema is checked
+    /// against `formCode.systemCode` from the metadata.
+    ///
+    /// # Errors
+    /// [`StoreError::Io`] if the file is missing or unreadable, [`StoreError::Invoice`] if it is
+    /// too large, not FA(2)/FA(3), malformed, or does not match the metadata.
+    pub fn details(&self, include_lines: bool) -> Result<crate::fa::Invoice, StoreError> {
+        let invoice_err = |source| StoreError::Invoice {
+            ksef_number: self.ksef_number.clone(),
+            source,
+        };
+        let form = self.summary()?.form;
+        if let Some(form) = &form
+            && !crate::fa::is_supported_form(form)
+        {
+            return Err(invoice_err(crate::fa::FaError::UnsupportedForm(
+                form.clone(),
+            )));
+        }
+        let path = &self.xml_path;
+        let len = std::fs::metadata(path).map_err(JsonStore::io(path))?.len();
+        if len > crate::fa::MAX_XML as u64 {
+            return Err(invoice_err(crate::fa::FaError::TooLarge(
+                usize::try_from(len).unwrap_or(usize::MAX),
+            )));
+        }
+        let xml = std::fs::read(path).map_err(JsonStore::io(path))?;
+        let invoice = crate::fa::parse(&xml, include_lines).map_err(invoice_err)?;
+        if let Some(form) = &form {
+            crate::fa::check_form(&invoice, form).map_err(invoice_err)?;
+        }
+        Ok(invoice)
+    }
 }
 
 /// Held while a sync writes to the store; released on drop.

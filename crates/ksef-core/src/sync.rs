@@ -4,7 +4,7 @@
 //! store the package, then advance the checkpoint:
 //! - truncated package → `lastPermanentStorageDate` (the next package overlaps; the store dedups);
 //! - complete package of a bounded backfill window → `min(to, permanentStorageHwmDate)`;
-//!   if the HWM is at or before `to`, the role has caught up;
+//!   only an HWM before `to` means the role has caught up (KSeF caps the HWM at `to`, ADR-0015);
 //! - complete package of the open final window → `permanentStorageHwmDate`; done.
 //!
 //! The API accepts at most 100 days per `dateRange` (UTC), so a backfill from `sync_start` runs in
@@ -19,7 +19,7 @@ use serde::Serialize;
 use crate::auth::{AuthError, Session};
 use crate::export::{self, ExportError, ExportOutcome, ExportWindow, PartDownloader};
 use crate::http::ApiClient;
-use crate::store::{IngestReport, RoleState, Store, StoreError};
+use crate::store::{IngestReport, RoleState, Store, StoreError, SyncState};
 use crate::{Profile, Role, limits};
 
 /// Length of a backfill window. The API allows 100 days; one day of headroom.
@@ -35,6 +35,9 @@ pub enum SyncError {
     /// Reading or writing the local store failed.
     #[error(transparent)]
     Store(Box<StoreError>),
+    /// The KSeF token could not be read from its source.
+    #[error("cannot read the KSeF token: {0}")]
+    Token(#[from] crate::token::TokenError),
     /// Authentication failed.
     #[error(transparent)]
     Auth(#[from] AuthError),
@@ -70,7 +73,23 @@ impl SyncError {
     /// Whether the error means the request budget is used up (a 429, or the local limiter refused).
     #[must_use]
     pub fn is_rate_limit(&self) -> bool {
-        matches!(self, Self::Export(e) if matches!(&**e, ExportError::Api(a) if a.is_rate_limit()))
+        match self {
+            Self::Export(e) => match &**e {
+                ExportError::Api(a) | ExportError::Auth(AuthError::Api(a)) => a.is_rate_limit(),
+                _ => false,
+            },
+            Self::Auth(AuthError::Api(a)) => a.is_rate_limit(),
+            _ => false,
+        }
+    }
+
+    /// Whether authentication (or refreshing the access token) failed, other than by the rate
+    /// budget (CLI exit code 3).
+    #[must_use]
+    pub fn is_auth_failure(&self) -> bool {
+        let auth = matches!(self, Self::Auth(_))
+            || matches!(self, Self::Export(e) if matches!(&**e, ExportError::Auth(_)));
+        auth && !self.is_rate_limit()
     }
 }
 
@@ -234,6 +253,35 @@ impl From<&RoleOutcome> for RoleSummary {
     }
 }
 
+/// A role whose store starts later than the profile's `sync_start` now does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct StartGap {
+    /// The role.
+    pub role: Role,
+    /// `sync_start` when the role was first synced; earlier invoices are not in the store.
+    pub synced_from: jiff::civil::Date,
+}
+
+/// Roles of `roles` that were first synced from a date later than `sync_start`.
+///
+/// Checkpoints win over a `sync_start` moved earlier, so the range `[sync_start, synced_from)`
+/// is never downloaded. Moving the store directory away (or deleting it) makes the next sync
+/// start again from `sync_start`.
+#[must_use]
+pub fn start_gaps(
+    state: &SyncState,
+    roles: &[Role],
+    sync_start: jiff::civil::Date,
+) -> Vec<StartGap> {
+    roles
+        .iter()
+        .filter_map(|&role| {
+            let synced_from = state.roles.get(&role)?.sync_start?;
+            (synced_from > sync_start).then_some(StartGap { role, synced_from })
+        })
+        .collect()
+}
+
 /// 00:00 Europe/Warsaw on `date`, as a timestamp.
 ///
 /// # Errors
@@ -276,7 +324,9 @@ fn next_checkpoint(
         (last, false)
     } else {
         match (window.to, info.permanent_storage_hwm_date) {
-            (Some(to), Some(hwm)) if hwm > to => (to, false),
+            // KSeF caps the HWM of a bounded window at `to` (seen live on TEST, 2026-12-05), so
+            // only an HWM before `to` shows that the role has caught up (ADR-0015).
+            (Some(to), Some(hwm)) if hwm >= to => (to, false),
             (Some(_), Some(hwm)) | (None, Some(hwm)) => (hwm, true),
             (Some(to), None) => (to, false),
             (None, None) => {
@@ -356,7 +406,16 @@ where
             *outcome = Some(RoleOutcome::NotStarted);
             continue;
         }
-        let o = sync_role(api, parts, store, &mut state, &mut session, *role, start).await;
+        let o = sync_role(
+            api,
+            parts,
+            store,
+            &mut state,
+            &mut session,
+            *role,
+            (plan.sync_start, start),
+        )
+        .await;
         stopped = matches!(o, RoleOutcome::Stopped { .. });
         *outcome = Some(o);
     }
@@ -374,15 +433,15 @@ async fn sync_role<S: Store>(
     api: &ApiClient,
     parts: &PartDownloader,
     store: &S,
-    state: &mut crate::store::SyncState,
+    state: &mut SyncState,
     session: &mut Session,
     role: Role,
-    start: jiff::Timestamp,
+    (start_date, start): (jiff::civil::Date, jiff::Timestamp),
 ) -> RoleOutcome {
     let mut exports = 0;
     let mut stored = IngestReport::default();
     let mut hwm = None;
-    let saved = |state: &crate::store::SyncState| state.roles.get(&role).and_then(|r| r.checkpoint);
+    let saved = |state: &SyncState| state.roles.get(&role).and_then(|r| r.checkpoint);
     let result: Result<jiff::Timestamp, SyncError> = async {
         let mut from = saved(state).unwrap_or(start);
         loop {
@@ -409,6 +468,9 @@ async fn sync_role<S: Store>(
             stored += store.ingest(role, &package)?;
             hwm = info.permanent_storage_hwm_date.or(hwm);
             let entry = state.roles.entry(role).or_default();
+            if entry.checkpoint.is_none() {
+                entry.sync_start = Some(start_date);
+            }
             entry.checkpoint = Some(next);
             entry.last_hwm = info.permanent_storage_hwm_date.or(entry.last_hwm);
             entry.last_export = Some(reference_number);
@@ -424,6 +486,9 @@ async fn sync_role<S: Store>(
     match result {
         Ok(checkpoint) => {
             let entry: &mut RoleState = state.roles.entry(role).or_default();
+            if entry.checkpoint.is_none() {
+                entry.sync_start = Some(start_date);
+            }
             entry.checkpoint = Some(checkpoint);
             entry.last_run = Some(jiff::Timestamp::now());
             if let Err(e) = store.save_sync_state(state) {

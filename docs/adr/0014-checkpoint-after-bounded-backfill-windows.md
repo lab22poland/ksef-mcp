@@ -1,6 +1,6 @@
 # ADR-0014: Checkpoint after bounded backfill windows; 99-day windows
 
-- **Status:** Accepted (2026-12-05, correction found while implementing the sync engine)
+- **Status:** Accepted (2026-12-05, correction found while implementing the sync engine; approved by the maintainer), partly superseded by [ADR-0015](0015-bounded-window-hwm-is-capped-at-to.md)
 - **Date:** 2026-12-05
 - **Supersedes in part:** [ADR-0003](0003-incremental-hwm-sync-via-exports.md) (the checkpoint rule
   for a complete package)

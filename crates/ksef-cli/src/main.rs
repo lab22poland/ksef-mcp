@@ -4,8 +4,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use ksef_core::month::Month;
 
 mod commands;
+mod local;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -60,13 +62,10 @@ struct SyncArgs {
     roles: Vec<Role>,
     /// After syncing, copy invoices issued in this month (YYYY-MM) to `--out`.
     #[arg(long, requires = "out")]
-    month: Option<String>,
-    /// Output folder for `--month`.
+    month: Option<Month>,
+    /// Output folder for `--month` (created with mode 0700 if missing).
     #[arg(long, requires = "month")]
     out: Option<PathBuf>,
-    /// Also fetch invoices newer than the High Water Mark (uses the single-download budget).
-    #[arg(long)]
-    fresh: bool,
     /// Ignore the 15-minute minimum interval between syncs.
     #[arg(long)]
     force: bool,
@@ -74,9 +73,9 @@ struct SyncArgs {
 
 #[derive(Debug, Subcommand)]
 enum InvoicesCommand {
-    /// List invoices from the local store.
+    /// List invoices from the local store (no network).
     List(ListArgs),
-    /// Show one invoice from the local store.
+    /// Show one invoice from the local store (no network).
     Get(GetArgs),
 }
 
@@ -84,10 +83,10 @@ enum InvoicesCommand {
 struct ListArgs {
     /// First issue date (YYYY-MM-DD), inclusive.
     #[arg(long)]
-    from: String,
+    from: Option<jiff::civil::Date>,
     /// Last issue date (YYYY-MM-DD), inclusive.
     #[arg(long)]
-    to: String,
+    to: Option<jiff::civil::Date>,
     /// Only invoices where the profile has this role.
     #[arg(long, value_enum)]
     role: Option<Role>,
@@ -100,12 +99,12 @@ struct ListArgs {
 struct GetArgs {
     /// KSeF number of the invoice.
     ksef_number: String,
-    /// Write the invoice XML to this file.
+    /// Also copy the invoice XML to this file.
     #[arg(short, long)]
     output: Option<PathBuf>,
-    /// Download the invoice from KSeF if it is not in the local store (64/h budget).
+    /// Include line items (at most 100).
     #[arg(long)]
-    fetch: bool,
+    lines: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -127,6 +126,17 @@ enum Role {
     Authorised,
 }
 
+impl From<Role> for ksef_core::Role {
+    fn from(r: Role) -> Self {
+        match r {
+            Role::Seller => Self::Seller,
+            Role::Buyer => Self::Buyer,
+            Role::Third => Self::Third,
+            Role::Authorised => Self::Authorised,
+        }
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -144,7 +154,18 @@ async fn main() -> ExitCode {
 fn exit_code(e: &anyhow::Error) -> ExitCode {
     use ksef_core::auth::AuthError;
     use ksef_core::http::ApiError;
+    use ksef_core::sync::SyncError;
     for cause in e.chain() {
+        // `SyncError` forwards `source()` through transparent variants, so classify it here.
+        if let Some(s) = cause.downcast_ref::<SyncError>() {
+            return if s.is_rate_limit() {
+                ExitCode::from(4)
+            } else if s.is_auth_failure() {
+                ExitCode::from(3)
+            } else {
+                ExitCode::FAILURE
+            };
+        }
         if let Some(AuthError::Api(e)) = cause.downcast_ref()
             && e.is_rate_limit()
         {
@@ -173,15 +194,10 @@ async fn run(cli: &Cli) -> anyhow::Result<()> {
     match &cli.command {
         Command::Config(ConfigCommand::Check) => commands::config_check(cli),
         Command::Auth(AuthCommand::Check) => commands::auth_check(cli).await,
-        other => {
-            let name = match other {
-                Command::Sync(_) => "sync",
-                Command::Invoices(InvoicesCommand::List(_)) => "invoices list",
-                Command::Invoices(InvoicesCommand::Get(_)) => "invoices get",
-                _ => "status",
-            };
-            anyhow::bail!("`{name}` is not implemented yet")
-        }
+        Command::Sync(args) => local::sync(cli, args).await,
+        Command::Invoices(InvoicesCommand::List(args)) => local::list(cli, args),
+        Command::Invoices(InvoicesCommand::Get(args)) => local::get(cli, args),
+        Command::Status => local::status(cli).await,
     }
 }
 

@@ -149,6 +149,8 @@ Additional sources:
   HWM, but tells callers to continue from `PermanentStorageHwmDate` after a complete package without
   saying which wins when both are set. For a bounded window the HWM is global (close to now), so
   continuing from it would skip `(to, HWM]`. ADR-0014: continue from `min(to, HWM)`.
+  **Correction (same day, milestone 4):** the "HWM is global" part was an assumption, not an
+  observation, and it is wrong; see the next section and ADR-0015.
 - Live TEST run of the sync engine (roles Subject1 and Subject2, `sync_start` 30 days back, one
   export per role): both empty (200, no parts), checkpoint = HWM, which was about two minutes before
   the request this time (seconds in the earlier run). A second run right away was skipped by the
@@ -157,3 +159,20 @@ Additional sources:
   `#[serde(untagged)]` uses (including `NumberOrString` for JSON-RPC ids), and buffered untagged or
   flattened deserialisation is a known weak spot of that feature. `raw_value` is additive and keeps
   each metadata object byte for byte.
+
+## Update 2026-12-05 (step 4, FA(3) parser and CLI)
+- **Live TEST, first bounded window** (role Subject1, `sync_start` 2026-02-01, window
+  `2026-01-31T23:00:00Z`–`2026-05-10T23:00:00Z`): complete empty package with
+  `permanentStorageHwmDate` = `2026-05-10T23:00:00Z`, exactly `to`. KSeF caps the HWM of a bounded
+  window at `to`, which fits MF's wording "stabilna górna granica danych uwzględnionych w paczce"
+  (`przyrostowe-pobieranie-faktur.md`). The earlier note that the HWM of a bounded window is global
+  was never observed (the milestone 3 live run used an open window only). ADR-0014 treated
+  HWM = `to` as caught up and ended the backfill after one window; ADR-0015 fixes the rule. After the
+  fix the backfill of one role took 4 exports and ended at the global HWM.
+- FA namespaces, checked in the XSDs on crd.gov.pl: FA(2) `http://crd.gov.pl/wzor/2023/06/29/12648/`,
+  FA(3) `http://crd.gov.pl/wzor/2025/06/25/13775/`. FA(3) adds attachments (`Zalacznik`), `JST`/`GV`
+  flags, `IPKSeF`, `LinkDoPlatnosci` and `TerminOpis` details; the fields the parser reads exist in
+  both. A real FA(3) invoice (`KodFormularza kodSystemowy="FA (3)" wersjaSchemy="1-0E"`) parsed with
+  all key fields found.
+- OpenAPI form types: `FA`, `PEF`, `FA_RR`; invoice types `Vat`, `Zal`, `Kor`, `Roz`, `Upr`, `KorZal`,
+  `KorRoz` (FA), `VatPef`, `VatPefSp`, `KorPef` (PEF), `VatRr`, `KorVatRr` (FA_RR). Only FA is parsed.

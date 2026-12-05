@@ -9,14 +9,18 @@ pub mod crypto;
 pub mod endpoint;
 pub mod environment;
 pub mod export;
+pub mod fa;
 pub mod http;
 pub mod ksef_number;
 pub mod limits;
+pub mod metadata;
+pub mod month;
 pub mod paths;
 pub mod ratelimit;
 pub mod secret;
 pub mod store;
 pub mod sync;
+pub mod text;
 pub mod token;
 
 #[cfg(test)]

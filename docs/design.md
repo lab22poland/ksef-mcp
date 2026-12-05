@@ -227,11 +227,14 @@ Implemented in `ksef-core/src/sync.rs` (`sync::run`). Per profile and per config
    metadata. An empty export has no parts and no `_metadata.json`. We never call `unpack`, so there
    are no paths, links, permissions or xattrs from the archive.
 5. Write each XML to the store atomically (temp file + rename), upsert metadata (dedup by `ksefNumber`).
-6. Checkpoint (ADR-0014): `lastPermanentStorageDate` if `isTruncated` (it must move past `from`);
-   for a complete bounded window `min(to, permanentStorageHwmDate)`, and the role is done if the HWM
-   is at or before `to`; for the complete final window `permanentStorageHwmDate`, and the role is
-   done. Status 420 ("nothing new") also ends the role. The checkpoint never moves back and is saved
+6. Checkpoint (ADR-0014, ADR-0015): `lastPermanentStorageDate` if `isTruncated` (it must move past
+   `from`); for a complete bounded window `min(to, permanentStorageHwmDate)`, and the role is done
+   only if the HWM is before `to` (KSeF caps the HWM of a bounded window at `to`, seen live on TEST);
+   for the complete final window `permanentStorageHwmDate`, and the role is done. Status 420 ("nothing new") also ends the role. The checkpoint never moves back and is saved
    after every window, only after step 5 has completed, so a crash re-downloads instead of skipping.
+   The role state also records the `sync_start` it was first synced from. Checkpoints win over a
+   `sync_start` moved earlier later on; `status` and `sync` warn that the earlier range is not in the
+   store (`sync::start_gaps`) and that moving the store directory away makes the next sync start over.
 7. If the last complete sync of this role finished under 15 minutes ago, skip it (`--force` on CLI
    only). A role that stopped part-way has no new "last run", so a rerun resumes at once.
 8. A used-up rate budget (429 or the local limiter) or any other error stops the sync: the role
@@ -245,8 +248,10 @@ but leaves little headroom. The limiter spreads the rest over the next hour inst
 Each sync takes one auth.
 
 Freshness: only data ≤ HWM is synced, so invoices from the last few minutes appear in the next run.
-`sync --fresh` additionally queries `(HWM, now]` through metadata + single downloads ("Scenario 2" in
-`hwm.md`), within the 64/h budget. It is CLI only.
+**Deferred (post-v1):** `sync --fresh`, which would also query `(HWM, now]` through metadata + single
+downloads ("Scenario 2" in `hwm.md`) within the 64/h budget. v1 reads KSeF only through HWM exports
+(maintainer decision 2026-12-05; ADR-0002 allows the exception but doesn't require it, and the
+endpoints stay in the allow-list).
 
 ### 2.8 Local store
 ```
@@ -273,23 +278,32 @@ Implemented in `ksef-core/src/store.rs` (`Store` trait, `JsonStore`).
   environment is refused, so renaming a profile can't mix TEST and prod data.
 
 ### 2.9 FA(3) key-field parser
-- `roxmltree` (DTD disabled, which is the default; input capped at 4 MB). It is namespace-aware, accepts
-  the FA(2)/FA(3) namespaces and checks `formCode` from metadata.
+Implemented in `ksef-core/src/fa.rs`; `StoredInvoice::details` reads the stored XML and parses it.
+- `roxmltree` (DTD disabled, which is the default; input capped at 4 MB, node limit 1,000,000). It is
+  namespace-aware, accepts the FA(2) (`http://crd.gov.pl/wzor/2023/06/29/12648/`) and FA(3)
+  (`http://crd.gov.pl/wzor/2025/06/25/13775/`) namespaces and checks `formCode.systemCode` from
+  metadata. Other forms (`PEF (3)`, `FA_RR (1)`) are reported as unsupported; their metadata still lists.
 - Extracted fields: `P_1` (issue date), `P_2` (invoice number), `RodzajFaktury`, `KodWaluty`, `P_13_*` /
   `P_14_*` (net/VAT per rate), `P_15` (gross total), `Podmiot1` and `Podmiot2` (NIP or other ID, name,
   country), `Podmiot3` (role, ID, name), `Platnosc` (due dates, form, bank accounts), correction refs
-  (`NrKSeFFaKorygowanej`, `NrFaKorygowanej`), and line count. Line items (`FaWiersz`: `P_7`, `P_8B`,
-  `P_9A`, `P_11`) are returned only on request (`include_lines`), capped at 100 lines.
-- All amounts stay decimal strings.
+  (`NrKSeFFaKorygowanej`, `NrFaKorygowanej`, `DataWystFaKorygowanej`, plus `PrzyczynaKorekty`,
+  `TypKorekty`), and line count. Line items (`FaWiersz`: `P_7`, `P_8A`, `P_8B`, `P_9A`, `P_11`,
+  `P_11A`, `P_12`) are returned only on request (`include_lines`), capped at 100 lines.
+- All amounts and dates stay the original text.
+- The parser returns seller-controlled text unchanged. `ksef_core::text::clean` removes control and
+  bidi characters and caps length; the CLI applies it to everything it prints to a terminal, and the
+  MCP server will apply it to untrusted fields.
+- `ksef_core::metadata::summarise` reads the list fields (numbers, parties, amounts as number text)
+  from the stored `InvoiceMetadata`.
 
 ## 3. CLI (`ksef`)
 ```
 ksef [--profile NAME] [--json] [-v]
 ksef auth check                       # env, NIP, auth OK, token expiry hint, budget left; no invoice calls
-ksef sync [--role R]... [--fresh] [--force]
-ksef sync --month YYYY-MM [--out DIR] # sync, then copy that month (by issue date) to DIR
-ksef invoices list --from D --to D [--role buyer|seller|…] [--seller-nip N] [--json]   # local store
-ksef invoices get <ksefNumber> [-o FILE] [--fetch]   # local store; --fetch downloads if missing (64/h)
+ksef sync [--role R]... [--force]
+ksef sync --month YYYY-MM --out DIR   # sync, then copy that month (by issue date) to DIR
+ksef invoices list [--from D] [--to D] [--role buyer|seller|…] [--seller-nip N] [--json]   # local store
+ksef invoices get <ksefNumber> [-o FILE] [--lines]   # local store; key fields from the XML
 ksef status                           # store stats, checkpoints, HWM, rate budget; no network
 ksef config check                     # validates config and token source (reads token, prints only "OK, N chars")
 ```
@@ -297,6 +311,15 @@ ksef config check                     # validates config and token source (reads
   (same shape as the KSeF export) for invoices with issue date in that month, as a flat folder.
   That is what a downstream monthly report script globs. Existing files are not
   overwritten unless the content hash differs. In that case the file is replaced and reported.
+- `--month` copies only invoices where the profile has one of the roles of the sync (all configured
+  roles, or those given with `--role`). Other files in DIR are never touched. DIR is created `0700`
+  and must not be inside the store.
+- If the sync stops part-way (rate budget, error), `--month` still copies what is stored, warns that
+  the month may be incomplete and exits 4 or 1; a rerun adds the rest. If the sync fails before any
+  role starts (store locked, token, auth), nothing is copied. It also warns when the month starts
+  before the store's `sync_start` or is not over yet.
+- **Deferred (post-v1):** `sync --fresh` and `invoices get --fetch` (single download of a missing
+  invoice, 64/h). v1 reads KSeF only through HWM exports.
 - Month boundaries are in Europe/Warsaw (`jiff`). Invoice `issueDate` is a plain date, so no TZ maths
   is needed for the filter itself.
 - `invoices list` without a prior sync says so and suggests `ksef sync`. It never queries KSeF implicitly.
@@ -314,7 +337,7 @@ ksef config check                     # validates config and token source (reads
 |---|---|---|---|
 | `status` | no | readOnly | profiles, environment, store counts, last sync, HWM, rate budget |
 | `search_invoices` | no | readOnly | filter local metadata: role, issue date range, seller/buyer NIP, invoice number, type, amount range, currency; paginated, max 100 per page |
-| `get_invoice` | no by default | readOnly | parsed key fields + absolute path of the stored XML; `fetch_if_missing=true` downloads one invoice (64/h budget) |
+| `get_invoice` | no | readOnly | parsed key fields + absolute path of the stored XML (`fetch_if_missing` is deferred post-v1) |
 | `sync` | yes | not readOnly, non-destructive, idempotent, openWorld | run the incremental sync (respects the 15-min rule); optional `month` + `out_dir` to materialise a month like the CLI |
 
 - **Prompt injection:**
@@ -396,4 +419,9 @@ Exact transitive count is measured in step 2 with `cargo tree` and recorded.
 | – | Platform scope | macOS only in v1 | ADR-0007 |
 | – | Rate limiter wait threshold and server limits | One 60 s threshold; reported limits only lower the built-in ones | ADR-0013 |
 | – | Checkpoint after a bounded backfill window | `min(to, HWM)`; 99-day windows | ADR-0014 |
+| – | End of backfill | Only an HWM before `to` ends a role (KSeF caps the HWM at `to`) | ADR-0015 |
+| – | `sync --fresh`, `invoices get --fetch`, MCP `fetch_if_missing` | Deferred beyond v1 | – |
+| – | `sync_start` moved earlier after a sync | Warn in `status`/`sync`; no automatic backfill | – |
+| – | `sync --month` after a part-way stop | Copy what is stored, warn, exit 4/1 | – |
+| – | Roles copied by `sync --month` | The roles of the sync plan (`--role` narrows) | – |
 | – | Amounts in `metadata.json` | Original text via `serde_json` `raw_value`; entries `{roles, metadata}` | – |

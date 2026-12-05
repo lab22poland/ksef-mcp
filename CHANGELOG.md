@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `ksef sync [--role R]... [--force] [--month YYYY-MM --out DIR]`: runs the incremental sync and
+  prints per-role results (`--json` gives a stable summary). With `--month`, copies the invoices
+  issued in that month (for the synced roles) to DIR as flat `<ksefNumber>.xml` plus a
+  `_metadata.json` in the KSeF export shape; identical files are left alone, changed ones replaced
+  and reported. If the sync stops part-way, the month is still copied with a warning and a non-zero
+  exit code. Exit codes: 3 for authentication failures, 4 when the rate budget is used up.
+- `ksef invoices list [--from D] [--to D] [--role R] [--seller-nip N]` and
+  `ksef invoices get <ksefNumber> [-o FILE] [--lines]`: read the local store only, never KSeF.
+- `ksef status`: store statistics, per-role checkpoints, last sync and HWM, when the next sync is
+  allowed, and the rate budget, without any network call.
+- FA(2)/FA(3) key-field parser in `ksef-core` (`fa` module, design §2.9): `roxmltree` with DTDs
+  refused, a 4 MB cap and a node limit; namespace-checked; issue date, number, kind, currency,
+  amounts per rate, gross total, parties, payment, correction references and optional line items
+  (at most 100), all as original text; checked against `formCode` from the metadata.
+- `metadata::summarise` (list fields of a stored `InvoiceMetadata`, amounts as number text),
+  `month::copy_month` and `text::clean` (removes control and bidi characters and caps length;
+  applied to all seller-controlled text the CLI prints).
+- The sync state records per role the `sync_start` it was first synced from; `status` and `sync`
+  warn when the profile's `sync_start` has since moved earlier, because that range is not backfilled.
+- ADR-0015: the HWM of a bounded window is capped at `to`; only an earlier HWM ends the role.
 - Local invoice store in `ksef-core` (`store` module, ADR-0009) under
   `$XDG_DATA_HOME/ksef-mcp/<profile>/`: invoice XML bucketed by issue date
   (`xml/<YYYY>/<MM>/<ksefNumber>.xml`), `metadata.json` with each KSeF `InvoiceMetadata` kept byte for
@@ -74,6 +94,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   actions pinned to commit SHAs, weekly advisory run.
 
 ### Changed
+- Removed the `sync --fresh` and `invoices get --fetch` options before they were implemented; reading
+  KSeF outside HWM exports (and MCP `get_invoice fetch_if_missing`) is deferred beyond v1.
+- `SyncError::is_rate_limit` also covers rate limits hit while authenticating or refreshing the
+  token; new `SyncError::is_auth_failure` and `SyncError::Token`.
 - `serde_json` is built with its `raw_value` feature (no new crates).
 - `docs/design.md` §2.7–2.8 describe the implemented store and sync engine; ADR-0003 is partly
   superseded by ADR-0014.
+
+### Fixed
+- A backfill ended after its first 99-day window and reported the role as synced, because KSeF caps
+  `permanentStorageHwmDate` at `to` for a bounded window (seen live on TEST). No invoices were lost,
+  since the checkpoint stopped at `to`, but the rest of the range waited for the next sync (ADR-0015).
+

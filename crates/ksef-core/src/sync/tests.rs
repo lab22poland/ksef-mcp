@@ -192,7 +192,14 @@ impl SyncMock {
                         if let Some(l) = last_storage {
                             body["package"]["lastPermanentStorageDate"] = json!(l.to_string());
                         }
+                        // Like KSeF (live TEST, 2026-12-05): the HWM of a bounded window is
+                        // capped at its `to`.
+                        let to: Option<jiff::Timestamp> =
+                            self.starts.lock().expect("lock")[n]["filters"]["dateRange"]["to"]
+                                .as_str()
+                                .map(|s| s.parse().expect("to"));
                         if let Some(h) = hwm {
+                            let h = to.map_or(*h, |to| to.min(*h));
                             body["package"]["permanentStorageHwmDate"] = json!(h.to_string());
                         }
                         MockResponse::json(200, body)
@@ -558,6 +565,11 @@ fn checkpoint_rules() {
         ok(&bounded, info(false, None, Some("2026-12-05T00:00:00Z"))),
         (t("2026-05-01T00:00:00Z"), false)
     );
+    // KSeF caps the HWM of a bounded window at `to`: HWM == to means "go on" (ADR-0015).
+    assert_eq!(
+        ok(&bounded, info(false, None, Some("2026-05-01T00:00:00Z"))),
+        (t("2026-05-01T00:00:00Z"), false)
+    );
     assert_eq!(
         ok(&bounded, info(false, None, Some("2026-04-01T00:00:00Z"))),
         (t("2026-04-01T00:00:00Z"), true)
@@ -592,4 +604,78 @@ fn checkpoint_rules() {
             Err(SyncError::Checkpoint(_))
         ));
     }
+}
+
+#[tokio::test]
+async fn records_sync_start_and_reports_an_earlier_one() {
+    let t = TempDir::new("sync-start-gap");
+    let s = store(&t);
+    let p = plan(&[Role::Seller, Role::Buyer], 10);
+    let r = run_sync(&s, vec![Step::NothingNew, pkg(vec![A], hwm_now())], &p).await;
+    r.report.expect("sync");
+    let state = s.sync_state().expect("state");
+    for role in [Role::Seller, Role::Buyer] {
+        assert_eq!(
+            state.roles[&role].sync_start,
+            Some(p.sync_start),
+            "{role:?}"
+        );
+    }
+    assert!(start_gaps(&state, &p.roles, p.sync_start).is_empty());
+    let later = p
+        .sync_start
+        .checked_add(jiff::Span::new().days(3))
+        .expect("date");
+    assert!(
+        start_gaps(&state, &p.roles, later).is_empty(),
+        "a later start is no gap"
+    );
+
+    let earlier = p
+        .sync_start
+        .checked_sub(jiff::Span::new().days(30))
+        .expect("date");
+    assert_eq!(
+        start_gaps(&state, &[Role::Buyer, Role::Third], earlier),
+        [StartGap {
+            role: Role::Buyer,
+            synced_from: p.sync_start
+        }]
+    );
+
+    // A forced rerun keeps the first sync_start (checkpoints win, ADR-0014).
+    let mut p2 = p.clone();
+    p2.sync_start = earlier;
+    p2.force = true;
+    let r = run_sync(&s, vec![Step::NothingNew, Step::NothingNew], &p2).await;
+    r.report.expect("rerun");
+    let state = s.sync_state().expect("state");
+    assert_eq!(state.roles[&Role::Seller].sync_start, Some(p.sync_start));
+}
+
+#[test]
+fn classifies_errors_for_exit_codes() {
+    use crate::http::ApiError;
+    let limited = || ApiError::RateLimited {
+        endpoint: "/x",
+        retry_after: None,
+        detail: String::new(),
+    };
+    let rejected = || AuthError::Rejected {
+        code: 450,
+        description: "invalid token".into(),
+        details: vec![],
+    };
+    let e = SyncError::from(ExportError::Api(limited()));
+    assert!(e.is_rate_limit() && !e.is_auth_failure());
+    let e = SyncError::from(ExportError::Auth(AuthError::Api(limited())));
+    assert!(e.is_rate_limit() && !e.is_auth_failure());
+    let e = SyncError::Auth(AuthError::Api(limited()));
+    assert!(e.is_rate_limit() && !e.is_auth_failure());
+    let e = SyncError::Auth(rejected());
+    assert!(!e.is_rate_limit() && e.is_auth_failure());
+    let e = SyncError::from(ExportError::Auth(rejected()));
+    assert!(e.is_auth_failure());
+    let e = SyncError::Checkpoint("x".into());
+    assert!(!e.is_rate_limit() && !e.is_auth_failure());
 }

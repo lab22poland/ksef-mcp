@@ -181,6 +181,7 @@ fn sync_state_round_trip_and_identity_check() {
     state.roles.insert(
         Role::Authorised,
         RoleState {
+            sync_start: Some(jiff::civil::date(2026, 2, 1)),
             checkpoint: Some("2026-12-05T10:00:00.123456Z".parse().expect("ts")),
             last_run: None,
             last_hwm: None,
@@ -228,5 +229,63 @@ fn corrupt_files_are_reported() {
     assert!(matches!(
         store.sync_state(),
         Err(StoreError::Corrupt { .. })
+    ));
+}
+
+fn package_with_form(xml: &str, form: &str) -> Package {
+    let meta = format!(
+        r#"{{"ksefNumber":"{KSEF_A}","issueDate":"2026-11-03","permanentStorageDate":"2026-11-03T10:00:00Z","grossAmount":1230.10,"formCode":{{"systemCode":"{form}","schemaVersion":"1-0E","value":"FA"}}}}"#
+    );
+    Package {
+        metadata_json: format!("{{\"invoices\":[{meta}]}}").into_bytes(),
+        invoices: [(KSEF_A.to_owned(), xml.as_bytes().to_vec())].into(),
+    }
+}
+
+#[test]
+fn summary_and_details_of_a_stored_invoice() {
+    let t = TempDir::new("store-details");
+    let store = JsonStore::in_dir(t.path(), &test_profile(Environment::Test));
+    store
+        .ingest(
+            Role::Buyer,
+            &package_with_form(crate::fa::tests::FA3_KOR, "FA (3)"),
+        )
+        .expect("ingest");
+    let inv = &store.invoices().expect("load")[0];
+    let s = inv.summary().expect("summary");
+    assert_eq!(s.gross_amount.as_deref(), Some("1230.10"));
+    assert_eq!(s.form.as_deref(), Some("FA (3)"));
+    let d = inv.details(true).expect("details");
+    assert_eq!(d.number.as_deref(), Some("FV/KOR/11/2026"));
+    assert_eq!(d.lines.expect("lines").len(), 2);
+
+    // The metadata says FA (2) but the XML is FA (3).
+    store
+        .ingest(
+            Role::Buyer,
+            &package_with_form(crate::fa::tests::FA3_KOR, "FA (2)"),
+        )
+        .expect("ingest");
+    let inv = &store.invoices().expect("load")[0];
+    assert!(matches!(
+        inv.details(false),
+        Err(StoreError::Invoice {
+            source: crate::fa::FaError::FormMismatch { .. },
+            ..
+        })
+    ));
+
+    // A PEF invoice is not parsed.
+    store
+        .ingest(Role::Buyer, &package_with_form("<Invoice/>", "PEF (3)"))
+        .expect("ingest");
+    let inv = &store.invoices().expect("load")[0];
+    assert!(matches!(
+        inv.details(false),
+        Err(StoreError::Invoice {
+            source: crate::fa::FaError::UnsupportedForm(_),
+            ..
+        })
     ));
 }
