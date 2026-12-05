@@ -176,9 +176,9 @@ token_source = { keychain = { service = "ksef", account = "lab22" } }   # defaul
 - A separate client **without** an `Authorization` header downloads export parts. Each part URL must be
   `https` and on an allowed host. The exact host pattern gets pinned after we observe it on TEST
   (docs say "host matches the environment").
-- Timeouts: connect 10 s, request 60 s, part download 10 min. Retries happen only on 429 (honour
-  `Retry-After`, capped at 15 minutes, otherwise fail with a clear message), on 5xx/network errors
-  for idempotent GETs (3 attempts, jittered backoff), and on status `550` (system cancelled).
+- Timeouts: connect 10 s, request 60 s, part download 10 min. Retries happen only on 429 (one retry
+  if `Retry-After` is at most 60 s, otherwise fail with the next free slot; ADR-0013), on 5xx/network
+  errors for idempotent GETs (3 attempts, jittered backoff), and on status `550` (system cancelled).
 
 ### 2.5 Crypto (all through `aws-lc-rs`)
 - RSA-OAEP: `OaepPublicEncryptingKey` + `OAEP_SHA256_MGF1SHA256`. The key comes from SPKI DER, which is
@@ -193,16 +193,22 @@ token_source = { keychain = { service = "ksef", account = "lab22" } }   # defaul
   MF host plus the `publicKeyId` consistency check. This is noted in the threat model.
 
 ### 2.6 Rate limiter
-- Per profile (context) and environment, with the limit groups and values from §1.2 built in.
-  On startup they're cross-checked against `GET /rate-limits` at most once a day and cached in state,
-  so a server-side change is picked up.
-- State file `$XDG_STATE_HOME/ksef-mcp/<profile>.ratelimit.json` holds request timestamps per group for
-  the last hour. It is guarded by an advisory lock (`std::fs::File::lock`, stable Rust) so CLI and MCP
-  processes share the budget.
-- Before a call: if the call would exceed a window, the limiter waits when the wait is ≤ 60 s.
-  Otherwise it fails fast with "budget exhausted, next slot at HH:MM". It never sends a request it knows
-  will get a 429.
-- After a 429: `Retry-After` is stored as a block-until time for the group.
+Implemented in `ksef-core/src/ratelimit.rs` (ADR-0010, ADR-0013).
+- Per profile (context) and environment, with the limit groups and values from §1.2 built in. They
+  match the `x-rate-limits` of each operation in the OpenAPI snapshot (unit test). Endpoints outside
+  the four invoice groups have a counter each. After authenticating, `limits::cross_check_if_due`
+  fetches `GET /rate-limits` at most once a day and caches it in the state file. Each window then uses
+  the lower of the built-in and the reported value; reported values never raise a limit (ADR-0013).
+- State file `$XDG_STATE_HOME/ksef-mcp/<profile>.ratelimit.json` (`0600`) holds request times per group
+  for the last hour. Every read-modify-write runs under an exclusive advisory lock
+  (`std::fs::File::lock`) on `<profile>.ratelimit.lock`, and the JSON is replaced atomically, so CLI
+  and MCP processes share the budget.
+- Every `ApiClient` request first reserves a slot. A request is counted even if it then fails. Windows
+  get a 1-second margin. If a window is full, the limiter waits when the next slot is ≤ 60 s away;
+  otherwise it fails fast with "budget … used up; next slot at …" (CLI exit code 4). It never sends a
+  request it knows will get a 429.
+- After a 429: `Retry-After` (60 s if missing) is stored as a block for the group. The request is
+  retried once if the block is ≤ 60 s, otherwise the 429 is returned.
 
 ### 2.7 Sync engine (incremental, MF-recommended)
 Per profile and per configured role (subject type):
@@ -365,3 +371,4 @@ Exact transitive count is measured in step 2 with `cargo tree` and recorded.
 | Q6 | Default roles | All four: buyer, seller, third, authorised | ADR-0003 |
 | Q7 | PDF | Out of scope | ADR-0012 |
 | – | Platform scope | macOS only in v1 | ADR-0007 |
+| – | Rate limiter wait threshold and server limits | One 60 s threshold; reported limits only lower the built-in ones | ADR-0013 |

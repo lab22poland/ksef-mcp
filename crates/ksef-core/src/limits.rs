@@ -32,11 +32,28 @@ pub const READ_GROUPS: [&str; 4] = [
     "invoiceDownload",
 ];
 
-/// Fetches the limits in effect for the session's context. Also proves the access token works.
+/// Fetches the limits in effect for the session's context and hands them to the client's rate
+/// limiter, which lowers its built-in limits where KSeF reports lower ones. Also proves the access
+/// token works.
 ///
 /// # Errors
 /// Any [`ApiError`].
 pub async fn fetch(api: &ApiClient, session: &Session) -> Result<RateLimits, ApiError> {
-    api.get(Endpoint::RateLimits, &[], Some(session.access_token()))
-        .await
+    let limits: RateLimits = api
+        .get(Endpoint::RateLimits, &[], Some(session.access_token()))
+        .await?;
+    api.limiter().record_server_limits(limits.clone()).await?;
+    Ok(limits)
+}
+
+/// Runs [`fetch`] if the last cross-check is more than a day old (ADR-0010). Call it after
+/// authenticating, before spending the invoice budgets.
+///
+/// # Errors
+/// Any [`ApiError`].
+pub async fn cross_check_if_due(api: &ApiClient, session: &Session) -> Result<(), ApiError> {
+    if api.limiter().server_check_due().await? {
+        fetch(api, session).await?;
+    }
+    Ok(())
 }

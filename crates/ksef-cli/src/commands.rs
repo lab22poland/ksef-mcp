@@ -4,7 +4,8 @@ use anyhow::Context as _;
 use ksef_core::auth::{self, AuthOptions};
 use ksef_core::http::ApiClient;
 use ksef_core::limits::{self, LimitValues};
-use ksef_core::{Config, Profile, TokenSource, token};
+use ksef_core::ratelimit::Budget;
+use ksef_core::{Config, Profile, RateLimiter, TokenSource, token};
 use serde::Serialize;
 
 use crate::Cli;
@@ -149,6 +150,8 @@ struct AuthReport<'a> {
     token_expires_on: Option<String>,
     token_days_left: Option<i32>,
     rate_limits: std::collections::BTreeMap<String, LimitValues>,
+    rate_budget: Vec<Budget>,
+    rate_state_file: String,
 }
 
 /// `ksef auth check`: authenticates and reports, without reading any invoice.
@@ -164,7 +167,8 @@ pub(crate) async fn auth_check(cli: &Cli) -> anyhow::Result<()> {
         .and_then(|d| today.until(d).ok())
         .map(|span| span.get_days());
 
-    let api = ApiClient::new(profile.environment)?;
+    let limiter = RateLimiter::for_profile(&profile.name)?;
+    let api = ApiClient::new(profile.environment, limiter)?;
     let session = auth::authenticate(
         &api,
         &profile.nip,
@@ -194,6 +198,7 @@ pub(crate) async fn auth_check(cli: &Cli) -> anyhow::Result<()> {
         .into_iter()
         .filter(|(k, _)| limits::READ_GROUPS.contains(&k.as_str()))
         .collect();
+    let rate_budget = api.limiter().budget().await?;
 
     let report = AuthReport {
         profile: &profile.name,
@@ -210,6 +215,8 @@ pub(crate) async fn auth_check(cli: &Cli) -> anyhow::Result<()> {
         token_expires_on: hints.expires_on.map(|d| d.to_string()),
         token_days_left: days_left,
         rate_limits,
+        rate_budget,
+        rate_state_file: api.limiter().state_path().display().to_string(),
     };
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -246,6 +253,17 @@ pub(crate) async fn auth_check(cli: &Cli) -> anyhow::Result<()> {
                 "  {group:<20} {} / {} / {}",
                 l.per_second, l.per_minute, l.per_hour
             );
+        }
+        println!("Budget used in the last hour (all processes of this profile):");
+        for b in &report.rate_budget {
+            let limit = b
+                .per_hour
+                .map_or_else(|| "no limit".to_owned(), |h| h.to_string());
+            let next = b
+                .next_slot
+                .map(|t| format!(", next slot at {t}"))
+                .unwrap_or_default();
+            println!("  {:<20} {} of {limit}{next}", b.group, b.used_last_hour);
         }
     }
     if let Some(n) = days_left

@@ -145,10 +145,21 @@ fn exit_code(e: &anyhow::Error) -> ExitCode {
     use ksef_core::auth::AuthError;
     use ksef_core::http::ApiError;
     for cause in e.chain() {
-        if let Some(AuthError::Api(ApiError::RateLimited { .. })) = cause.downcast_ref() {
+        if let Some(AuthError::Api(e)) = cause.downcast_ref()
+            && e.is_rate_limit()
+        {
             return ExitCode::from(4);
         }
-        if matches!(cause.downcast_ref(), Some(ApiError::RateLimited { .. })) {
+        if cause
+            .downcast_ref::<ApiError>()
+            .is_some_and(ApiError::is_rate_limit)
+        {
+            return ExitCode::from(4);
+        }
+        if matches!(
+            cause.downcast_ref(),
+            Some(ksef_core::ratelimit::LimiterError::Exhausted { .. })
+        ) {
             return ExitCode::from(4);
         }
         if cause.downcast_ref::<AuthError>().is_some() {

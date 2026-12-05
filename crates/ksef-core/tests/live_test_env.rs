@@ -11,16 +11,20 @@ use std::net::Ipv4Addr;
 use ksef_core::auth::{self, AuthOptions};
 use ksef_core::crypto::{self, KeyUsage, PublicKeyCertificate};
 use ksef_core::http::{ApiClient, ApiError};
-use ksef_core::{Config, Endpoint, Environment, limits, token};
+use ksef_core::{Config, Endpoint, Environment, RateLimiter, limits, token};
 
-fn test_api() -> ApiClient {
-    ApiClient::new(Environment::Test).expect("client")
+/// A TEST client that spends the rate budget of `profile` (the anonymous test uses the
+/// `KSEF_MCP_LIVE_PROFILE` profile's budget if set, else `test`).
+fn test_api(profile: &str) -> ApiClient {
+    let limiter = RateLimiter::for_profile(profile).expect("rate limiter");
+    ApiClient::new(Environment::Test, limiter).expect("client")
 }
 
 #[tokio::test]
 #[ignore = "talks to the live KSeF TEST environment"]
 async fn anonymous_public_keys_and_challenge() {
-    let api = test_api();
+    let profile = std::env::var("KSEF_MCP_LIVE_PROFILE").unwrap_or_else(|_| "test".into());
+    let api = test_api(&profile);
     let certs: Vec<PublicKeyCertificate> = api
         .get(Endpoint::PublicKeyCertificates, &[], None)
         .await
@@ -55,7 +59,7 @@ async fn token_auth_refresh_and_ip_binding() {
         "live tests run only against the TEST environment"
     );
     let token = token::read_token(profile).expect("token");
-    let api = test_api();
+    let api = test_api(&profile.name);
 
     // Normal session: an authenticated call works, and refresh works.
     let mut session = auth::authenticate(&api, &profile.nip, &token, AuthOptions::default())

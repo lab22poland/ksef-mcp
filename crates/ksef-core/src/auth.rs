@@ -305,6 +305,7 @@ async fn wait_for_status(
 mod tests {
     use super::*;
     use crate::crypto::tests::test_key;
+    use crate::paths::TempDir;
     use crate::test_server::{self, MockRequest, MockResponse};
     use aws_lc_rs::rsa::{OAEP_SHA256_MGF1SHA256, OaepPrivateDecryptingKey};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -428,19 +429,22 @@ mod tests {
         }
     }
 
-    async fn run(m: &Arc<Mock>, options: AuthOptions) -> (Result<Session, AuthError>, ApiClient) {
+    async fn run(
+        m: &Arc<Mock>,
+        options: AuthOptions,
+    ) -> (Result<Session, AuthError>, ApiClient, TempDir) {
         let m2 = Arc::clone(m);
         let base = test_server::start(move |r| handle(&m2, r)).await;
-        let api = ApiClient::for_tests(base);
+        let (api, dir) = test_server::client(base);
         let nip: Nip = "6772381519".parse().expect("nip");
         let token = SecretString::new(CANARY.to_owned());
-        (authenticate(&api, &nip, &token, options).await, api)
+        (authenticate(&api, &nip, &token, options).await, api, dir)
     }
 
     #[tokio::test]
     async fn full_flow_with_ip_binding_and_refresh() {
         let m = mock((200, "Uwierzytelnianie zakończone sukcesem"), false);
-        let (session, api) = run(
+        let (session, api, _dir) = run(
             &m,
             AuthOptions {
                 bind_ip: true,
@@ -493,7 +497,7 @@ mod tests {
     #[tokio::test]
     async fn retries_once_after_unknown_public_key() {
         let m = mock((200, "ok"), true);
-        let (session, _) = run(&m, AuthOptions::default()).await;
+        let (session, _, _dir) = run(&m, AuthOptions::default()).await;
         session.expect("authenticated after key refresh");
         let seen = m.seen.lock().expect("lock");
         assert_eq!(seen.ksef_token_bodies.len(), 2);
@@ -513,7 +517,7 @@ mod tests {
             ),
             false,
         );
-        let (result, _) = run(&m, AuthOptions::default()).await;
+        let (result, _, _dir) = run(&m, AuthOptions::default()).await;
         let err = result.expect_err("rejected");
         let shown = format!("{err} {err:?}");
         assert!(shown.contains("[450]"), "{shown}");
@@ -526,7 +530,7 @@ mod tests {
         let m = mock((200, "ok"), false);
         let m2 = Arc::clone(&m);
         let base = test_server::start(move |r| handle(&m2, r)).await;
-        let api = ApiClient::for_tests(base);
+        let (api, _dir) = test_server::client(base);
         let other: Nip = "5265877635".parse().expect("nip");
         let token = SecretString::new(CANARY.to_owned());
         let err = authenticate(&api, &other, &token, AuthOptions::default())
@@ -536,18 +540,27 @@ mod tests {
         assert!(m.seen.lock().expect("lock").auth_headers.is_empty());
     }
 
-    #[tokio::test]
-    async fn rate_limit_is_reported_with_retry_after() {
-        let base = test_server::start(|_| MockResponse {
+    fn too_many_requests(retry_after: &str) -> MockResponse {
+        MockResponse {
             status: 429,
             headers: vec![
                 ("Content-Type".into(), "application/json".into()),
-                ("Retry-After".into(), "30".into()),
+                ("Retry-After".into(), retry_after.into()),
             ],
             body: r#"{"status":{"code":429,"description":"Too Many Requests","details":["Przekroczono limit"]}}"#.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn long_retry_after_fails_fast_and_blocks_other_clients() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c2 = Arc::clone(&calls);
+        let base = test_server::start(move |_| {
+            c2.fetch_add(1, Ordering::SeqCst);
+            too_many_requests("3600")
         })
         .await;
-        let api = ApiClient::for_tests(base);
+        let (api, dir) = test_server::client(base);
         let nip: Nip = "6772381519".parse().expect("nip");
         let err = authenticate(
             &api,
@@ -561,11 +574,47 @@ mod tests {
             matches!(
                 err,
                 AuthError::Api(ApiError::RateLimited {
-                    retry_after: Some(30),
+                    retry_after: Some(3600),
                     ..
                 })
             ),
             "{err:?}"
         );
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "no retry for a long block");
+
+        // Another process of the same profile now refuses locally, without calling KSeF.
+        let other = crate::RateLimiter::in_dir(dir.path(), "test").expect("limiter");
+        let err = other
+            .acquire(Endpoint::AuthChallenge)
+            .await
+            .expect_err("blocked");
+        assert!(err.to_string().contains("next slot at"), "{err}");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn short_retry_after_is_waited_out_once() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c2 = Arc::clone(&calls);
+        let base = test_server::start(move |_| {
+            if c2.fetch_add(1, Ordering::SeqCst) == 0 {
+                too_many_requests("1")
+            } else {
+                MockResponse::json(
+                    200,
+                    json!({"challenge": CHALLENGE, "timestampMs": TS, "clientIp": "203.0.113.7"}),
+                )
+            }
+        })
+        .await;
+        let (api, _dir) = test_server::client(base);
+        let started = std::time::Instant::now();
+        let challenge: serde_json::Value = api
+            .post::<(), _>(Endpoint::AuthChallenge, None, None)
+            .await
+            .expect("succeeds after one retry");
+        assert_eq!(challenge["challenge"], CHALLENGE);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(started.elapsed() >= std::time::Duration::from_millis(900));
     }
 }

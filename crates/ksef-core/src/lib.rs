@@ -10,6 +10,8 @@ pub mod endpoint;
 pub mod environment;
 pub mod http;
 pub mod limits;
+pub mod paths;
+pub mod ratelimit;
 pub mod secret;
 pub mod token;
 
@@ -19,4 +21,5 @@ mod test_server;
 pub use config::{Config, Nip, Profile, Role, TokenSource};
 pub use endpoint::{Endpoint, Method};
 pub use environment::Environment;
+pub use ratelimit::RateLimiter;
 pub use secret::SecretString;

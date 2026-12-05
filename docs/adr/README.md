@@ -13,6 +13,7 @@ Format and rules: [ADR-0001](0001-record-architecture-decisions.md).
 | [0007](0007-macos-only-v1-and-token-sources.md) | macOS-only v1; Keychain and token_command | Accepted |
 | [0008](0008-auth-ksef-token-rev2-ip-binding.md) | Auth with KSeF token, rev2 status, opt-in IP binding | Accepted |
 | [0009](0009-json-store-not-sqlite.md) | JSON files for the local store, not SQLite | Accepted |
-| [0010](0010-persistent-client-side-rate-limiter.md) | Persistent client-side rate limiter | Accepted |
+| [0010](0010-persistent-client-side-rate-limiter.md) | Persistent client-side rate limiter | Accepted, partly superseded by 0013 |
 | [0011](0011-mcp-stdio-profile-pinning-untrusted-content.md) | MCP: stdio, pinned profiles, untrusted invoice text | Accepted |
 | [0012](0012-pdf-out-of-scope.md) | PDF rendering out of scope | Accepted |
+| [0013](0013-rate-limiter-wait-threshold-and-server-limits.md) | One 60-second wait threshold; server limits only lower the built-in ones | Accepted |

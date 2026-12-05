@@ -47,6 +47,14 @@ impl MockResponse {
 
 type Handler = Arc<dyn Fn(&MockRequest) -> MockResponse + Send + Sync>;
 
+/// An [`ApiClient`](crate::http::ApiClient) for the mock, with its own rate limiter state in a
+/// temporary directory that lives as long as the returned guard.
+pub(crate) fn client(base_url: String) -> (crate::http::ApiClient, crate::paths::TempDir) {
+    let dir = crate::paths::TempDir::new("client");
+    let limiter = crate::RateLimiter::in_dir(dir.path(), "test").expect("limiter");
+    (crate::http::ApiClient::for_tests(base_url, limiter), dir)
+}
+
 /// Starts the mock on a random localhost port and returns its base URL.
 pub(crate) async fn start(
     handler: impl Fn(&MockRequest) -> MockResponse + Send + Sync + 'static,

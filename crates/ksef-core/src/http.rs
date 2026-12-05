@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use zeroize::Zeroizing;
 
+use crate::ratelimit::{DEFAULT_429_BLOCK_SECS, LimiterError, RateLimiter};
 use crate::{Endpoint, Environment, Method, SecretString};
 
 /// Largest JSON response body accepted from the API.
@@ -54,6 +55,9 @@ pub enum ApiError {
         /// What went wrong.
         message: String,
     },
+    /// The client-side rate limiter refused the request or could not use its state file.
+    #[error(transparent)]
+    Limiter(#[from] LimiterError),
     /// A path parameter contained characters outside `[A-Za-z0-9-]`.
     #[error("invalid path parameter for {endpoint}")]
     BadParam {
@@ -72,6 +76,15 @@ impl ApiError {
     #[must_use]
     pub fn has_code(&self, code: i64) -> bool {
         matches!(self, Self::Http { problem, .. } if problem.errors.iter().any(|e| e.code == Some(code)))
+    }
+
+    /// Whether the error means the request budget is used up (a 429, or the local limiter refused).
+    #[must_use]
+    pub fn is_rate_limit(&self) -> bool {
+        matches!(
+            self,
+            Self::RateLimited { .. } | Self::Limiter(LimiterError::Exhausted { .. })
+        )
     }
 }
 
@@ -188,29 +201,38 @@ fn truncate(s: &str, max: usize) -> String {
     out
 }
 
-/// A client for one KSeF environment.
+/// A client for one KSeF environment. Every request goes through the profile's [`RateLimiter`].
 #[derive(Debug, Clone)]
 pub struct ApiClient {
     base_url: String,
     http: reqwest::Client,
+    limiter: RateLimiter,
+}
+
+/// Status, `Retry-After` seconds and body of one response.
+struct RawResponse {
+    status: reqwest::StatusCode,
+    retry_after: Option<u64>,
+    body: Vec<u8>,
 }
 
 impl ApiClient {
-    /// Creates a client for `environment` (fixed base URL, HTTPS only).
+    /// Creates a client for `environment` (fixed base URL, HTTPS only) that spends the budget
+    /// tracked by `limiter`.
     ///
     /// # Errors
     /// [`ApiError::Transport`] if the HTTP client cannot be built.
-    pub fn new(environment: Environment) -> Result<Self, ApiError> {
-        Self::build(environment.base_url().to_owned(), true)
+    pub fn new(environment: Environment, limiter: RateLimiter) -> Result<Self, ApiError> {
+        Self::build(environment.base_url().to_owned(), true, limiter)
     }
 
     /// A client for the in-process mock server used by unit tests (plain HTTP on localhost).
     #[cfg(test)]
-    pub(crate) fn for_tests(base_url: String) -> Self {
-        Self::build(base_url, false).expect("test client")
+    pub(crate) fn for_tests(base_url: String, limiter: RateLimiter) -> Self {
+        Self::build(base_url, false, limiter).expect("test client")
     }
 
-    fn build(base_url: String, https_only: bool) -> Result<Self, ApiError> {
+    fn build(base_url: String, https_only: bool, limiter: RateLimiter) -> Result<Self, ApiError> {
         let mut headers = HeaderMap::new();
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
         headers.insert(
@@ -230,7 +252,17 @@ impl ApiClient {
                 endpoint: "client setup",
                 message: e.to_string(),
             })?;
-        Ok(Self { base_url, http })
+        Ok(Self {
+            base_url,
+            http,
+            limiter,
+        })
+    }
+
+    /// The rate limiter this client spends.
+    #[must_use]
+    pub fn limiter(&self) -> &RateLimiter {
+        &self.limiter
     }
 
     /// Base URL of the environment.
@@ -274,9 +306,56 @@ impl ApiClient {
     ) -> Result<R, ApiError> {
         let name = endpoint.path_template();
         let url = format!("{}{}", self.base_url, fill_path(endpoint, params)?);
+        let mut retried = false;
+        let resp = loop {
+            self.limiter.acquire(endpoint).await?;
+            let resp = self.send_once(endpoint, &url, body, bearer).await?;
+            if resp.status.as_u16() != 429 {
+                break resp;
+            }
+            // KSeF refused the request, so retrying is safe, even for POST. The block is shared
+            // with every process of the profile. Retry once if the wait is short (ADR-0013).
+            let wait = resp.retry_after.unwrap_or(DEFAULT_429_BLOCK_SECS);
+            self.limiter.block(endpoint, wait).await?;
+            if retried || u128::from(wait) * 1000 > self.limiter.max_wait().as_millis() {
+                return Err(ApiError::RateLimited {
+                    endpoint: name,
+                    retry_after: resp.retry_after,
+                    detail: Problem::parse(&resp.body).to_string(),
+                });
+            }
+            tracing::info!(
+                endpoint = name,
+                wait_s = wait,
+                "KSeF returned 429; retrying once"
+            );
+            retried = true;
+        };
+
+        if resp.status.is_success() {
+            return serde_json::from_slice(&resp.body).map_err(|e| ApiError::Decode {
+                endpoint: name,
+                message: e.to_string(),
+            });
+        }
+        Err(ApiError::Http {
+            endpoint: name,
+            status: resp.status.as_u16(),
+            problem: Problem::parse(&resp.body),
+        })
+    }
+
+    async fn send_once<B: Serialize + ?Sized>(
+        &self,
+        endpoint: Endpoint,
+        url: &str,
+        body: Option<&B>,
+        bearer: Option<&SecretString>,
+    ) -> Result<RawResponse, ApiError> {
+        let name = endpoint.path_template();
         let mut req = match endpoint.method() {
-            Method::Get => self.http.get(&url),
-            Method::Post => self.http.post(&url),
+            Method::Get => self.http.get(url),
+            Method::Post => self.http.post(url),
         };
         if let Some(b) = body {
             req = req.json(b);
@@ -299,32 +378,18 @@ impl ApiClient {
             message: e.without_url().to_string(),
         })?;
         let status = resp.status();
+        // MF documents `Retry-After` in seconds; an HTTP date is treated as missing.
         let retry_after = resp
             .headers()
             .get(RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok());
         tracing::debug!(endpoint = name, status = status.as_u16(), "KSeF response");
-        let bytes = read_limited(resp, name).await?;
-
-        if status.is_success() {
-            return serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode {
-                endpoint: name,
-                message: e.to_string(),
-            });
-        }
-        let problem = Problem::parse(&bytes);
-        if status.as_u16() == 429 {
-            return Err(ApiError::RateLimited {
-                endpoint: name,
-                retry_after,
-                detail: problem.to_string(),
-            });
-        }
-        Err(ApiError::Http {
-            endpoint: name,
-            status: status.as_u16(),
-            problem,
+        let body = read_limited(resp, name).await?;
+        Ok(RawResponse {
+            status,
+            retry_after,
+            body,
         })
     }
 }

@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Persistent client-side rate limiter shared by all processes of a profile
+  (`$XDG_STATE_HOME/ksef-mcp/<profile>.ratelimit.json`, file-locked): built-in KSeF limits per endpoint
+  group, lowered by `GET /rate-limits` values checked at most once a day; waits up to 60 seconds for a
+  free slot, otherwise stops with the time of the next one. A 429 blocks the group for `Retry-After`
+  seconds in every process and is retried once if that is at most 60 seconds. `ksef` exits with
+  code 4 in both cases.
+- `ksef auth check` shows the request budget used in the last hour per invoice group.
+- ADR-0013: one 60-second wait threshold; reported limits only lower the built-in ones.
 - Research notes on the KSeF 2.0 API, environments, rate limits, token rules after 2026 and candidate
   crates (`docs/research.md`).
 - Accepted v1 design (`docs/design.md`): read-only workspace of `ksef-core`, `ksef` CLI and stdio

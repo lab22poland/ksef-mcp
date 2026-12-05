@@ -1,6 +1,7 @@
 # ADR-0010: Persistent client-side rate limiter
 
-- **Status:** Accepted (2026-12-05, with the approval of docs/design.md)
+- **Status:** Accepted (2026-12-05, with the approval of docs/design.md); partly superseded by
+  [ADR-0013](0013-rate-limiter-wait-threshold-and-server-limits.md) (429 wait threshold, server limits)
 - **Date:** 2026-12-05
 
 ## Context
