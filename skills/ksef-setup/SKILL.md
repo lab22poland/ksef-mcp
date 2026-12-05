@@ -71,6 +71,19 @@ wants less history.
    Warn: **do not** use the interactive prompt of `security add-generic-password … -w`; it keeps
    only 128 characters and newer tokens have 129.
 
+**Alternative: a KSeF certificate** (builds from `main`; needed once tokens stop working, see
+the README section „Use a KSeF certificate instead of a token”). The same rule applies to the
+key password and the `.key` file: you never read, print or store them.
+1. **User:** in Aplikacja Podatnika (signed in with a qualified signature or seal) request a
+   certificate for „Uwierzytelnienie w systemie KSeF”, save the `.key` and the `.crt` in a
+   private directory and run `chmod 600` on the `.key`.
+2. **User, in their own terminal:** `security add-generic-password -s ksef -a PROFILE-key -w`
+   (the prompt is fine here: key passwords are at most 32 characters).
+3. **You:** add a `[profiles.PROFILE.xades]` table with `certificate` and `private_key` (absolute
+   paths or `~/…`) instead of `token_source`. Explain that the certificate acts with all the
+   permissions of the person or company it was issued to; for read-only access the README
+   suggests a certificate of a person who has only „przeglądanie faktur”.
+
 ### 5. Check
 ```sh
 ksef --profile PROFILE config check   # config valid, token found, length only
@@ -106,6 +119,8 @@ limits and the untrusted-content rules when working with invoices.
 | Token looks cut short (128 characters) | Stored through the interactive prompt; store it again with step 4.2. |
 | `the token belongs to NIP …, but the profile uses NIP …` | The token was generated for another company; fix `nip` or create a token in the right context. |
 | Exit code 3, token rejected | Wrong environment (TEST token on prod or vice versa), wrong NIP in the profile, token revoked or expired. Check in Aplikacja Podatnika. Never ask for the token. |
+| `cannot decrypt the private key …` | Wrong key password in the Keychain, or a key file not saved by Aplikacja Podatnika. The user stores the password again; never ask for it. |
+| `the private key … does not belong to the certificate …` | The `.key` and `.crt` come from different requests; pair them correctly. |
 | Keychain dialog after every rebuild | Expected for ad-hoc signed builds; use the `command` token source (step 5). |
 | Exit code 4 | Rate budget used up; wait until the time printed. Not an error in the setup. |
 | `local store … holds data for NIP … on …, but the profile is …` | The profile name was reused for another company or environment; use a new profile name. |

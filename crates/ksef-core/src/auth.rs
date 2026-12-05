@@ -1,7 +1,9 @@
-//! Authentication with a KSeF token (ADR-0008, `uwierzytelnianie.md`).
+//! Authentication (`uwierzytelnianie.md`) with a KSeF token (ADR-0008) or a KSeF certificate and
+//! an XAdES signature (ADR-0017).
 //!
-//! challenge -> RSA-OAEP(`token|timestampMs`) with `publicKeyId` -> `POST /auth/ksef-token` ->
-//! poll `GET /auth/rev2/{ref}` -> `POST /auth/token/redeem`. Tokens stay in memory only.
+//! Token: challenge -> RSA-OAEP(`token|timestampMs`) with `publicKeyId` -> `POST /auth/ksef-token`.
+//! Certificate: challenge -> signed `AuthTokenRequest` -> `POST /auth/xades-signature`.
+//! Both then poll `GET /auth/rev2/{ref}` -> `POST /auth/token/redeem`. Tokens stay in memory only.
 
 use std::net::Ipv4Addr;
 use std::time::Duration;
@@ -12,9 +14,11 @@ use serde::Deserialize;
 use serde_json::json;
 use zeroize::Zeroizing;
 
+use crate::config::{Credentials, Profile};
 use crate::crypto::{self, CryptoError, KeyUsage, PublicKeyCertificate};
 use crate::http::{ApiClient, ApiError};
-use crate::token;
+use crate::token::{self, TokenError};
+use crate::xades::{self, SubjectIdentifier, XadesCredential, XadesError};
 use crate::{Endpoint, Nip, SecretString};
 
 /// KSeF error code for an unknown or retired `publicKeyId`.
@@ -42,6 +46,9 @@ pub enum AuthError {
     /// Key selection or encryption failed.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
+    /// Signing the XAdES request failed.
+    #[error(transparent)]
+    Xades(#[from] XadesError),
     /// The token was generated for another NIP (checked locally, before contacting KSeF).
     #[error("the token belongs to NIP {token_nip}, but the profile uses NIP {profile_nip}")]
     NipMismatch {
@@ -53,7 +60,7 @@ pub enum AuthError {
     /// KSeF finished the operation with a failure status.
     #[error("KSeF rejected the authentication: [{code}] {description}{}", details_text(.details))]
     Rejected {
-        /// Status code (e.g. 450 invalid token, 415 no permissions).
+        /// Status code (e.g. 450 invalid token, 460 certificate error, 415 no permissions).
         code: i64,
         /// Status description.
         description: String,
@@ -212,6 +219,84 @@ struct Tokens {
     refresh_token: TokenInfo,
 }
 
+/// Errors while loading a profile's credential: a configuration or secret-store problem, not
+/// an authentication failure (exit code 1, not 3, in the CLI).
+#[derive(Debug, thiserror::Error)]
+pub enum CredentialError {
+    /// The token or the key password could not be read from its source.
+    #[error(transparent)]
+    Secret(#[from] TokenError),
+    /// The certificate or its key could not be loaded.
+    #[error(transparent)]
+    Xades(#[from] XadesError),
+}
+
+/// What a profile authenticates with, loaded from its sources. `Debug` never shows secrets.
+#[derive(Debug)]
+pub enum Credential {
+    /// A KSeF token.
+    Token(SecretString),
+    /// A KSeF certificate with its decrypted key.
+    Xades {
+        /// Certificate and key.
+        credential: Box<XadesCredential>,
+        /// How KSeF identifies the certificate subject.
+        subject_identifier: SubjectIdentifier,
+    },
+}
+
+impl Credential {
+    /// Loads the credential of `profile`: reads the token, or reads the key password and decrypts
+    /// the certificate key.
+    ///
+    /// # Errors
+    /// Any [`CredentialError`].
+    pub fn load(profile: &Profile) -> Result<Self, CredentialError> {
+        match &profile.credentials {
+            Credentials::Token(source) => {
+                Ok(Self::Token(token::read_secret(source, &profile.name)?))
+            }
+            Credentials::Xades(x) => {
+                let password =
+                    token::read_secret(&x.key_password_source, &format!("{}-key", profile.name))?;
+                let credential = XadesCredential::load(&x.certificate, &x.private_key, &password)?;
+                Ok(Self::Xades {
+                    credential: Box::new(credential),
+                    subject_identifier: x.subject_identifier,
+                })
+            }
+        }
+    }
+
+    /// Hints from the token format; `None` for a certificate.
+    #[must_use]
+    pub fn token_hints(&self) -> Option<token::TokenHints> {
+        match self {
+            Self::Token(t) => Some(token::hints(t)),
+            Self::Xades { .. } => None,
+        }
+    }
+}
+
+/// Authenticates in the context of `nip` with `credential`.
+///
+/// # Errors
+/// Any [`AuthError`]. Messages never contain secrets.
+pub async fn authenticate_with(
+    api: &ApiClient,
+    nip: &Nip,
+    credential: &Credential,
+    options: AuthOptions,
+) -> Result<Session, AuthError> {
+    match credential {
+        Credential::Token(t) => authenticate(api, nip, t, options).await,
+        Credential::Xades {
+            credential,
+            subject_identifier,
+        } => authenticate_xades(api, nip, credential, *subject_identifier, options).await,
+    }
+}
+
 /// Authenticates in the context of `nip` with the KSeF `token`.
 ///
 /// # Errors
@@ -234,22 +319,8 @@ pub async fn authenticate(
     let challenge: Challenge = api
         .post::<(), _>(Endpoint::AuthChallenge, None, None)
         .await?;
-    let policy = if let Some(ip) = options.bind_ip_override {
-        Some(json!({ "allowedIps": { "ip4Addresses": [ip.to_string()] } }))
-    } else if options.bind_ip {
-        match challenge.client_ip.parse::<Ipv4Addr>() {
-            Ok(ip) => Some(json!({ "allowedIps": { "ip4Addresses": [ip.to_string()] } })),
-            Err(_) => {
-                tracing::warn!(
-                    client_ip = %challenge.client_ip,
-                    "bind_ip is set but the client IP is not IPv4; the access token is not IP-bound"
-                );
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let bound_ip = bound_ip(&challenge, options);
+    let policy = bound_ip.map(|ip| json!({ "allowedIps": { "ip4Addresses": [ip.to_string()] } }));
 
     let mut certs = fetch_keys(api).await?;
     let mut retried = false;
@@ -280,7 +351,70 @@ pub async fn authenticate(
             Err(e) => return Err(e.into()),
         }
     };
+    finish(api, init, challenge, bound_ip.is_some()).await
+}
 
+/// Authenticates in the context of `nip` with a KSeF certificate (XAdES-signed request).
+///
+/// # Errors
+/// Any [`AuthError`]. Messages never contain key material.
+pub async fn authenticate_xades(
+    api: &ApiClient,
+    nip: &Nip,
+    credential: &XadesCredential,
+    subject_identifier: SubjectIdentifier,
+    options: AuthOptions,
+) -> Result<Session, AuthError> {
+    let now = jiff::Timestamp::now();
+    if now >= credential.not_after() {
+        tracing::warn!(not_after = %credential.not_after(), "the certificate has expired");
+    }
+    let challenge: Challenge = api
+        .post::<(), _>(Endpoint::AuthChallenge, None, None)
+        .await?;
+    let bound_ip = bound_ip(&challenge, options);
+    // Back-date the signing time a little, so a slightly fast local clock is not "in the future".
+    let signing_time = now - jiff::SignedDuration::from_secs(60);
+    let xml = credential.sign(
+        &xades::AuthTokenRequest {
+            challenge: &challenge.challenge,
+            nip: nip.as_str(),
+            subject_identifier,
+            allowed_ip: bound_ip,
+        },
+        signing_time,
+    )?;
+    let init: InitResponse = api.post_xml(Endpoint::AuthXadesSignature, &xml).await?;
+    finish(api, init, challenge, bound_ip.is_some()).await
+}
+
+/// The IPv4 address to bind the access token to, if any (ADR-0008).
+fn bound_ip(challenge: &Challenge, options: AuthOptions) -> Option<Ipv4Addr> {
+    if let Some(ip) = options.bind_ip_override {
+        return Some(ip);
+    }
+    if !options.bind_ip {
+        return None;
+    }
+    match challenge.client_ip.parse::<Ipv4Addr>() {
+        Ok(ip) => Some(ip),
+        Err(_) => {
+            tracing::warn!(
+                client_ip = %challenge.client_ip,
+                "bind_ip is set but the client IP is not IPv4; the access token is not IP-bound"
+            );
+            None
+        }
+    }
+}
+
+/// Polls the operation status and redeems the tokens.
+async fn finish(
+    api: &ApiClient,
+    init: InitResponse,
+    challenge: Challenge,
+    ip_bound: bool,
+) -> Result<Session, AuthError> {
     let auth_token = init.authentication_token.token;
     let method = wait_for_status(api, &init.reference_number, &auth_token).await?;
     let tokens: Tokens = api
@@ -291,7 +425,7 @@ pub async fn authenticate(
         reference_number: init.reference_number,
         method,
         client_ip: challenge.client_ip,
-        ip_bound: policy.is_some(),
+        ip_bound,
         access: tokens.access_token.token,
         access_valid_until: tokens.access_token.valid_until,
         refresh: tokens.refresh_token.token,
@@ -353,6 +487,7 @@ mod tests {
     struct Seen {
         decrypted: Vec<String>,
         ksef_token_bodies: Vec<serde_json::Value>,
+        xades_requests: Vec<(Option<String>, String)>,
         auth_headers: Vec<(String, Option<String>)>,
     }
 
@@ -423,6 +558,17 @@ mod tests {
                                "traceId": "t", "instance": "i", "timestamp": "2026-12-05T00:00:00Z"}),
                     );
                 }
+                MockResponse::json(
+                    202,
+                    json!({"referenceNumber": REF,
+                           "authenticationToken": {"token": "jwt-auth-op", "validUntil": "2026-12-05T13:00:00+00:00"}}),
+                )
+            }
+            ("POST", "/auth/xades-signature") => {
+                m.seen.lock().expect("lock").xades_requests.push((
+                    r.header("content-type").map(str::to_owned),
+                    String::from_utf8(r.body.clone()).expect("utf8"),
+                ));
                 MockResponse::json(
                     202,
                     json!({"referenceNumber": REF,
@@ -570,6 +716,62 @@ mod tests {
             .expect_err("mismatch");
         assert!(matches!(err, AuthError::NipMismatch { .. }));
         assert!(m.seen.lock().expect("lock").auth_headers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn xades_flow_sends_a_signed_request_and_redeems() {
+        let m = mock((200, "Uwierzytelnianie zakończone sukcesem"), false);
+        let m2 = Arc::clone(&m);
+        let base = test_server::start(move |r| handle(&m2, r)).await;
+        let (api, _dir) = test_server::client(base);
+        let nip: Nip = "1111111111".parse().expect("nip");
+        let credential = XadesCredential::from_pem(
+            include_bytes!("../testdata/xades/ec.crt"),
+            std::path::Path::new("ec.crt"),
+            include_bytes!("../testdata/xades/ec.key"),
+            std::path::Path::new("ec.key"),
+            &SecretString::new("test-password-123".into()),
+        )
+        .expect("test credential");
+        let credential = Credential::Xades {
+            credential: Box::new(credential),
+            subject_identifier: SubjectIdentifier::CertificateSubject,
+        };
+        assert!(credential.token_hints().is_none());
+        let session = authenticate_with(
+            &api,
+            &nip,
+            &credential,
+            AuthOptions {
+                bind_ip: true,
+                ..AuthOptions::default()
+            },
+        )
+        .await
+        .expect("authenticated");
+        assert_eq!(session.reference_number, REF);
+        assert!(session.ip_bound);
+        assert!(session.access_token().expose(|t| t == "jwt-access"));
+
+        let seen = m.seen.lock().expect("lock");
+        assert!(seen.ksef_token_bodies.is_empty());
+        let paths: Vec<&str> = seen.auth_headers.iter().map(|(p, _)| p.as_str()).collect();
+        assert!(
+            !paths.contains(&"/security/public-key-certificates"),
+            "XAdES needs no MF encryption key: {paths:?}"
+        );
+        let [(content_type, xml)] = seen.xades_requests.as_slice() else {
+            panic!("one XAdES request expected");
+        };
+        assert_eq!(content_type.as_deref(), Some("application/xml"));
+        assert!(xml.contains(&format!("<Challenge>{CHALLENGE}</Challenge>")));
+        assert!(xml.contains("<Nip>1111111111</Nip>"));
+        assert!(xml.contains("<Ip4Address>203.0.113.7</Ip4Address>"));
+        assert!(xml.contains("<ds:SignatureValue>"));
+        assert!(!xml.contains("test-password-123"));
+        let doc = roxmltree::Document::parse(xml.split_once('\n').expect("declaration").1)
+            .expect("well-formed XML");
+        assert_eq!(doc.root_element().tag_name().name(), "AuthTokenRequest");
     }
 
     fn too_many_requests(retry_after: &str) -> MockResponse {

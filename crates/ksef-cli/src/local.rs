@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use ksef_core::auth::{self, AuthOptions};
+use ksef_core::auth::{self, AuthOptions, Credential};
 use ksef_core::export::PartDownloader;
 use ksef_core::fa;
 use ksef_core::http::ApiClient;
@@ -19,7 +19,7 @@ use ksef_core::ratelimit::Budget;
 use ksef_core::store::{IngestReport, JsonStore, Store, StoredInvoice, SyncState};
 use ksef_core::sync::{self, RoleOutcome, RoleSummary, StartGap, SyncPlan};
 use ksef_core::text::clean;
-use ksef_core::{Profile, RateLimiter, Role, ksef_number, paths, token};
+use ksef_core::{Profile, RateLimiter, Role, ksef_number, paths};
 use serde::Serialize;
 
 use crate::commands::{TRUNCATION_HINT, load_config};
@@ -173,19 +173,19 @@ pub(crate) async fn sync(cli: &Cli, args: &SyncArgs) -> anyhow::Result<()> {
 
     let truncated_token = Cell::new(false);
     let result = sync::run(&api, &parts, &store, &plan, || async {
-        let token = token::read_token(profile)?;
-        truncated_token.set(token::hints(&token).looks_truncated);
-        let session = auth::authenticate(
+        let credential = Credential::load(profile)?;
+        truncated_token.set(credential.token_hints().is_some_and(|h| h.looks_truncated));
+        let session = auth::authenticate_with(
             &api,
             &profile.nip,
-            &token,
+            &credential,
             AuthOptions {
                 bind_ip: profile.bind_ip,
                 ..AuthOptions::default()
             },
         )
         .await?;
-        drop(token);
+        drop(credential);
         Ok(session)
     })
     .await;

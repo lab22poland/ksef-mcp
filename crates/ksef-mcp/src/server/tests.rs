@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use ksef_core::export::Package;
 use ksef_core::store::{RoleState, SyncState};
-use ksef_core::{Environment, Nip, TokenSource};
+use ksef_core::{Credentials, Environment, Nip, TokenSource};
 use rmcp::model::CallToolRequestParams;
 use rmcp::{ClientHandler, ServiceExt as _};
 
@@ -50,7 +50,7 @@ fn profile(name: &str) -> Profile {
         environment: Environment::Test,
         roles: vec![Role::Seller, Role::Buyer],
         sync_start: jiff::civil::date(2026, 2, 1),
-        token_source: TokenSource::default(),
+        credentials: Credentials::Token(TokenSource::default()),
         bind_ip: false,
     }
 }

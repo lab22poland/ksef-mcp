@@ -5,6 +5,8 @@ Read-only command-line client and MCP server for the Polish National e-Invoice S
 
 > **Status:** 0.1.0 (2026-12-05). Works against the TEST and production environments; tested
 > on macOS only. See [Limitations](#limitations), especially the [token deadline](#token-authentication-deadline).
+> Authentication with a KSeF certificate ([below](#use-a-ksef-certificate-instead-of-a-token)) is in the
+> repository but not yet in a release.
 
 ## Po polsku
 
@@ -24,10 +26,15 @@ z wiersza poleceń (`ksef`) albo przez agenta AI zgodnego z MCP (`ksef-mcp`, np.
 - `ksef sync --month 2026-11 --out DIR` kopiuje faktury **wystawione** w danym miesiącu jako
   `<numerKSeF>.xml` + `_metadata.json`, w tym samym formacie co eksport XML z Aplikacji Podatnika
   (uwaga: aplikacja filtruje eksport po dacie zapisu w KSeF, a `--month` po dacie wystawienia).
-- **Ograniczenia:** tylko macOS, brak PDF (pobierz go z Aplikacji Podatnika), uwierzytelnianie
-  wyłącznie tokenem KSeF. Według obowiązującego rozporządzenia tokeny działają do **31.12.2026**;
-  projekt nowelizacji przedłuża je do 30.11.2027, ale na dzień 5.12.2026 nie został ogłoszony.
-  Szczegóły: [Token authentication deadline](#token-authentication-deadline).
+- **Certyfikat KSeF zamiast tokenu** (w repozytorium, jeszcze nie w wydaniu): pliki `.crt` i `.key`
+  z Aplikacji Podatnika zostają na dysku bez zmian, a hasło do klucza trzymasz w pęku kluczy macOS albo
+  w menedżerze haseł. Certyfikat działa z uprawnieniami swojego właściciela (dla właściciela firmy –
+  pełnymi), więc do samego odczytu lepszy jest certyfikat osoby, która ma tylko „przeglądanie faktur” –
+  patrz [Use a KSeF certificate](#use-a-ksef-certificate-instead-of-a-token).
+- **Ograniczenia:** tylko macOS, brak PDF (pobierz go z Aplikacji Podatnika). Według obowiązującego
+  rozporządzenia tokeny działają do **31.12.2026**; projekt nowelizacji przedłuża dotychczasowe
+  tokeny do 30.11.2027, ale na dzień 5.12.2026 nie został ogłoszony. Po tym terminie zostaje
+  uwierzytelnianie certyfikatem. Szczegóły: [Token authentication deadline](#token-authentication-deadline).
 
 Błędy, pytania i problemy bezpieczeństwa zgłaszaj e-mailem na adres
 [sergii.solianyk@lab22.pl](mailto:sergii.solianyk@lab22.pl) – problemy bezpieczeństwa wyłącznie
@@ -37,7 +44,8 @@ Dla agentów AI są gotowe instrukcje w otwartym formacie Agent Skills: [`skills
 (`ksef-invoices` – praca z fakturami, `ksef-setup` – pomoc w instalacji).
 
 Dalsza dokumentacja jest po angielsku: [instalacja](#install), [konfiguracja](#configure),
-[token](#create-a-read-only-token), [polecenia](#commands), [MCP](#mcp-server),
+[token](#create-a-read-only-token), [certyfikat](#use-a-ksef-certificate-instead-of-a-token),
+[polecenia](#commands), [MCP](#mcp-server),
 [bezpieczeństwo](#security), [zgłoszenia](#reporting-issues).
 
 ## What it does
@@ -110,12 +118,14 @@ token_source = { keychain = { account = "my-company-test" } }
 | `roles` | Subject types to sync: `seller` (Podmiot 1), `buyer` (Podmiot 2), `third` (Podmiot 3), `authorised` (podmiot upoważniony). |
 | `sync_start` | Date the first sync starts from. Moving it earlier later on does not back-fill the gap; `ksef status` warns about it. |
 | `token_source` | `{ keychain = { service = "…", account = "…" } }` (defaults: service `ksef`, account = profile name) or `{ command = ["/path/to/program", "arg", …] }`. |
+| `xades` | Authenticate with a KSeF certificate instead of a token; see [below](#use-a-ksef-certificate-instead-of-a-token). Not together with `token_source`. |
 | `bind_ip` | Opt-in. Asks KSeF to accept the access token only from the IPv4 address seen at login ([ADR-0008](docs/adr/0008-auth-ksef-token-rev2-ip-binding.md)). Breaks long syncs if your address changes (VPN, network switch). |
 
 Profile names may contain letters, digits, `-` and `_`. Select a profile with `--profile NAME`;
 without it, `default_profile` is used.
 
-Check the file and the token source (the token is read but never shown, only its length):
+Check the file and the token source (the token is read but never shown, only its length; for a
+certificate profile the key is decrypted and the certificate details are shown):
 
 ```sh
 ksef config check
@@ -174,6 +184,55 @@ token_source = { command = ["/opt/homebrew/bin/op", "read", "op://Private/KSeF/t
 
 There is deliberately no environment-variable or plain-file token source.
 
+## Use a KSeF certificate instead of a token
+
+Not in a release yet: build from the `main` branch. KSeF accepts a request signed with a KSeF
+certificate (XAdES) as an alternative to a token ([ADR-0017](docs/adr/0017-xades-certificate-auth-and-keyring-core.md)).
+Once tokens stop working ([deadline](#token-authentication-deadline)), this is the way to keep using
+the tool.
+
+1. Log in to Aplikacja Podatnika KSeF (<https://ap.ksef.mf.gov.pl>) with a qualified signature or
+   seal. A token login cannot request certificates (§ 13 ust. 2 of the regulation).
+2. In the certificates section, request a certificate for „Uwierzytelnienie w systemie KSeF”. Pick a
+   password for the private key; it cannot be reset.
+3. Save the private key (`.key`, password-protected) and, once issued, download the certificate
+   (`.crt`, PEM). Keep both files in a private directory: `chmod 600 ~/ksef/*.key`.
+4. Store the key password in the Keychain. Passwords are at most 32 characters, so the prompt is
+   fine here:
+
+   ```sh
+   security add-generic-password -s ksef -a my-company-key -w
+   ```
+
+5. Point the profile at the files:
+
+   ```toml
+   [profiles.my-company]
+   nip = "1234563218"
+   environment = "prod"
+
+   [profiles.my-company.xades]
+   certificate = "~/ksef/my-company.crt"
+   private_key = "~/ksef/my-company.key"
+   # key_password_source = { keychain = { service = "ksef", account = "my-company-key" } }   # default
+   # key_password_source = { command = ["/opt/homebrew/bin/op", "read", "op://Private/KSeF/key-password"] }
+   # subject_identifier = "certificate_subject"   # default; "certificate_fingerprint" for certificates
+   #                                              # granted permissions by fingerprint
+   ```
+
+6. Run `ksef config check` (decrypts the key and shows the certificate subject, validity and SHA-256
+   fingerprint), then `ksef auth check`.
+
+**Permissions.** A certificate carries no permissions of its own: KSeF applies those of the person
+or company it was issued to. The owner's certificate therefore acts with all invoice and
+administrative permissions, which is more than a token with only „przeglądanie faktur”. `ksef-mcp`
+never calls a write endpoint either way. For least privilege, give a separate person only the
+„przeglądanie faktur” permission in your company's context and use a certificate issued to that
+person. From 2027-01-01 a certificate can also be limited to one context (API 2.11.0).
+
+Supported keys: EC P-256 (what Aplikacja Podatnika generates) and RSA of at least 2048 bits, in
+password-protected PKCS#8 files. Qualified signatures on smart cards or HSMs are not supported.
+
 ## First run
 
 ```sh
@@ -193,8 +252,8 @@ stderr, repeat for more).
 
 | Command | Network | What it does |
 |---|---|---|
-| `ksef config check` | no | Validates the configuration and reads the token (prints only its length). |
-| `ksef auth check` | yes (auth only) | Authenticates and reports environment, NIP, session validity, token expiry, read limits and budget used. |
+| `ksef config check` | no | Validates the configuration and reads the token (prints only its length), or decrypts the certificate key and shows the certificate. |
+| `ksef auth check` | yes (auth only) | Authenticates and reports environment, NIP, session validity, token or certificate expiry, read limits and budget used. |
 | `ksef sync [--role R]…` | yes | Downloads new invoices into the local store. Roles synced less than 15 minutes ago are skipped. |
 | `ksef sync --month YYYY-MM --out DIR` | yes | Syncs, then copies the invoices **issued** in that month to `DIR`. |
 | `ksef invoices list [--from D] [--to D] [--role R] [--seller-nip N]` | no | Lists stored invoices by issue date (`YYYY-MM-DD`, inclusive). |
@@ -300,6 +359,8 @@ user). Copy or symlink them into your agent's skills folder, for Claude Code
 
 - The KSeF token never appears in logs, error messages, MCP responses or command-line arguments, and
   is wiped from memory after use. Access and refresh tokens live in memory only.
+- With a certificate, the `.key` file stays encrypted on disk. Its password comes from the Keychain
+  or a command, and the decrypted key exists in memory only for one login and is then wiped.
 - Only read endpoints exist in the code; the HTTP layer accepts a closed list of endpoints and never
   sends `PUT`, `PATCH` or `DELETE`. Use a token with „przeglądanie faktur” only, so KSeF enforces
   the same.
@@ -323,13 +384,13 @@ invoice data.
 
 ### Token authentication deadline
 
-`ksef-mcp` authenticates only with a KSeF token. Under the regulation in force, token
-authentication ends on **2026-12-31**. A draft amendment (Government Legislation Centre,
-legislative work list no. 138/2026, October 2026) would keep tokens generated in 2026 valid until
-2027-11-30 and allow new tokens valid for up to 365 days; MF has said `POST /auth/ksef-token` keeps
-its contract. **As of 2026-12-05 the amendment has not been published.** If it is not in force by
-2027-01-01, KSeF tokens stop working and so does this tool until KSeF certificate authentication
-(XAdES) is added, which is not in v1.
+Under the regulation in force (Dz.U. 2025 poz. 1815, § 13), token authentication ends on
+**2026-12-31**. A draft amendment (Government Legislation Centre, legislative work list
+no. 138/2026, October 2026) would keep tokens generated in 2026 valid until 2027-11-30 and allow
+new tokens valid for up to 365 days; MF has said `POST /auth/ksef-token` keeps its contract.
+**As of 2026-12-05 the amendment has not been published.** Release 0.1.0 authenticates only with a
+token. The `main` branch adds [certificate authentication](#use-a-ksef-certificate-instead-of-a-token),
+which works regardless of the token deadline.
 
 ### Other limitations
 

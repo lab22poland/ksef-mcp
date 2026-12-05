@@ -55,9 +55,10 @@ Key points:
   postponed. Keep platform specifics inside the secret-store module.
 - **Configuration:** `~/.config/ksef-mcp/config.toml` (honours `XDG_CONFIG_HOME`). Named profiles with
   `nip`, `environment` (`test` | `demo` | `prod`), `roles` (default all four subject types),
-  `sync_start`, `token_source`, optional `bind_ip`.
-- **Token sources:** macOS Keychain via `security-framework` (default service `ksef`, account = profile
-  name) and `token_command` (argv array, no shell). No env-var or file token.
+  `sync_start`, `token_source` or `[xades]`, optional `bind_ip`.
+- **Token sources:** macOS Keychain via `keyring-core` + `apple-native-keyring-store` (ADR-0017;
+  default service `ksef`, account = profile name) and `token_command` (argv array, no shell). No
+  env-var or file token. The XAdES key password uses the same sources (default account `<profile>-key`).
   Development setup: Keychain items with service `ksef`, one account per profile (for example a
   prod profile and `test` for TEST). **Never store a token through the `security … -w` prompt**: macOS `getpass` keeps only
   128 characters and 2027-format tokens have 129. Use
@@ -69,6 +70,11 @@ Key points:
   `POST /auth/ksef-token` -> poll **`GET /auth/rev2/{ref}`** (the non-rev2 one is deprecated on prod) ->
   redeem -> refresh. Tokens in memory only. IP binding is opt-in per profile.
   Main risk: token auth is legally limited to 2026-12-31 unless the draft amendment is published.
+- **Certificate auth (ADR-0017):** challenge -> `AuthTokenRequest` with an enveloped XAdES-BES
+  signature (our own exc-C14N emitter in `xades.rs`; `pkcs8` decrypts the `.key` from Aplikacja
+  Podatnika, `x509-cert` reads the `.crt`, `aws-lc-rs` signs) -> `POST /auth/xades-signature` ->
+  the same rev2/redeem/refresh. Live test on TEST with a self-signed seal certificate:
+  `cargo test -p ksef-core --test live_test_xades -- --ignored` (needs `openssl`, no secrets).
 - **No on-demand KSeF reads (ADR-0002).** MF says the download API is for syncing to a local store.
   Search and read tools work on the local store. Only an explicit sync talks to KSeF in bulk.
 - **Sync (ADR-0003, ADR-0014, ADR-0015):** incremental exports by `PermanentStorage` date with HWM

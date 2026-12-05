@@ -16,18 +16,20 @@ publish = false
 ksef-core = { path = "crates/ksef-core" }
 
 anyhow = "=1.0.105"
+apple-native-keyring-store = { version = "=1.0.3", default-features = false, features = ["keychain"] }
 aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
 base64 = "=0.23.1"
 clap = { version = "=4.6.10", features = ["derive"] }
 flate2 = "=1.1.11"
+keyring-core = { version = "=1.1.0", default-features = false }
 jiff = { version = "=1.1.0", features = ["serde"] }
+pkcs8 = { version = "=0.11.0", default-features = false, features = ["std", "pem", "encryption"] }
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "json"] }
 rmcp = { version = "=3.12.1", default-features = false, features = ["server", "macros", "transport-io"] }
 roxmltree = "=0.21.2"
 rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["std"] }
 schemars = "=1.2.3"
-security-framework = "=3.7.0"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["raw_value"] }
 tar = { version = "=0.4.46", default-features = false }
@@ -36,6 +38,7 @@ tokio = { version = "=1.54.1", features = ["rt", "macros", "time", "fs", "io-std
 toml = "=1.2.3"
 tracing = "=0.1.44"
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "std"] }
+x509-cert = { version = "=0.3.1", default-features = false, features = ["std", "pem"] }
 zeroize = "=1.9.2"
 
 [workspace.lints.rust]

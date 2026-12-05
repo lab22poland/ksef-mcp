@@ -7,7 +7,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ksef_core::auth::{self, AuthOptions};
+use ksef_core::auth::{self, AuthOptions, Credential};
 use ksef_core::export::PartDownloader;
 use ksef_core::http::ApiClient;
 use ksef_core::month::{self, Month};
@@ -628,19 +628,22 @@ impl KsefServer {
         tracing::info!(profile = %profile.name, "sync started");
         let truncated_token = AtomicBool::new(false);
         let result = sync::run(&api, &parts, &store, &plan, || async {
-            let token = token::read_token(profile)?;
-            truncated_token.store(token::hints(&token).looks_truncated, Ordering::Relaxed);
-            let session = auth::authenticate(
+            let credential = Credential::load(profile)?;
+            truncated_token.store(
+                credential.token_hints().is_some_and(|h| h.looks_truncated),
+                Ordering::Relaxed,
+            );
+            let session = auth::authenticate_with(
                 &api,
                 &profile.nip,
-                &token,
+                &credential,
                 AuthOptions {
                     bind_ip: profile.bind_ip,
                     ..AuthOptions::default()
                 },
             )
             .await?;
-            drop(token);
+            drop(credential);
             Ok(session)
         })
         .await;

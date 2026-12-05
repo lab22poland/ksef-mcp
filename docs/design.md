@@ -67,9 +67,27 @@ Consequences:
   are expected to be `{ref}|nip-{NIP}|exp-YYYYMMDD|{secret}`. We parse only the non-secret parts, best
   effort, to (a) catch a token/NIP mismatch before calling KSeF and (b) warn before expiry. If the format
   doesn't match, we skip the checks silently, without failing.
-- Fallback if tokens stop working: KSeF certificate + XAdES-signed `AuthTokenRequest`. That needs XML
-  canonicalisation and XAdES signing in Rust, which is a large separate piece of work. **Not in v1.**
-  The auth layer is a trait so it can be added later.
+- Fallback if tokens stop working: KSeF certificate + XAdES-signed `AuthTokenRequest`. **Implemented
+  after 0.1.0 (ADR-0017, issue #1)**, see §1.6.
+
+### 1.6 Certificate (XAdES) authentication (ADR-0017)
+- Re-checked 2026-12-05: Dz.U. 2025 poz. 1815, § 13 ust. 1 pkt 1 allows tokens only until
+  2026-12-31. The amendment (RCL 138/2026) is still unpublished, and as drafted it ends existing
+  tokens on 2027-11-30.
+- Flow: `POST /auth/challenge` -> `AuthTokenRequest` (namespace `http://ksef.mf.gov.pl/auth/token/2.0`:
+  `Challenge`, `ContextIdentifier/Nip`, `SubjectIdentifierType`, optional
+  `AuthorizationPolicy/AllowedIps/Ip4Address`) with an enveloped XAdES-BES signature ->
+  `POST /auth/xades-signature` (`application/xml`) -> the same rev2 status, redeem and refresh as with
+  a token. No MF public key is needed.
+- Signature: `SignedInfo` canonicalised with exc-C14N. Reference `""` uses the enveloped-signature and
+  exc-C14N transforms; reference `#SignedProperties` uses exc-C14N. All digests are SHA-256.
+  `ecdsa-sha256` (R‖S) or `rsa-sha256`. `KeyInfo/X509Data` holds the certificate. `SignedProperties`
+  holds `SigningTime` (now − 1 min) and `SigningCertificate` (SHA-256 of the DER certificate, issuer DN
+  in RFC 4514 form, decimal serial).
+- The document is built as a fixed tree and serialised directly in exc-C14N form (`xades.rs`). Key
+  decryption uses `pkcs8`, certificate fields come from `x509-cert`, signing from `aws-lc-rs`.
+- Verified on TEST on 2026-12-05 with self-signed seal certificates (EC P-256, RSA 2048): KSeF reports
+  the method as „Pieczęć kwalifikowana”. Refresh, IP binding and a sync work.
 
 ### 1.5 Reads
 - `POST /invoices/query/metadata`: `subjectType` ∈ `Subject1` (seller), `Subject2` (buyer), `Subject3`,
@@ -113,7 +131,7 @@ All network access and all KSeF logic live in `ksef-core`. The binaries are thin
 
 ### 2.1 Read-only enforcement in code
 - One `Endpoint` enum in `ksef-core` lists every path the client can call:
-  `AuthChallenge`, `AuthKsefToken`, `AuthStatusRev2`, `AuthRedeem`, `AuthRefresh`, `PublicKeyCertificates`,
+  `AuthChallenge`, `AuthKsefToken`, `AuthXadesSignature`, `AuthStatusRev2`, `AuthRedeem`, `AuthRefresh`, `PublicKeyCertificates`,
   `InvoiceMetadataQuery`, `InvoiceDownload`, `InvoiceExportStart`, `InvoiceExportStatus`, `RateLimits`.
   The HTTP layer accepts only an `Endpoint`, never a raw path string.
 - `POST` is used only for auth, metadata query and export start (export start is a read: it prepares a
@@ -136,10 +154,18 @@ sync_start = "2026-02-01"      # first PermanentStorage date for the initial bac
 token_source = { keychain = { service = "ksef", account = "lab22" } }   # default
 # token_source = { command = ["op", "read", "op://vault/ksef/token"] }  # any password manager CLI
 # bind_ip = true               # opt-in: bind the access token to the current public IPv4 (ADR-0008)
+
+# Certificate authentication instead of a token (ADR-0017); not together with token_source.
+# [profiles.lab22.xades]
+# certificate = "~/ksef/lab22.crt"     # PEM certificate from Aplikacja Podatnika
+# private_key = "~/ksef/lab22.key"     # password-protected PKCS#8 key, as saved
+# key_password_source = { keychain = { service = "ksef", account = "lab22-key" } }   # default
+# subject_identifier = "certificate_subject"   # or "certificate_fingerprint"
 ```
 - `token_source.command` is an argv array that runs without a shell. Its stdout (trimmed, max 1 KiB) is
   the token, and its stderr is passed through. A non-zero exit is an error and the output is never echoed.
-- **No env-var or file token source in v1.**
+- **No env-var or file token source in v1.** The key password of a `[xades]` profile uses the same
+  sources (`key_password_source`).
 - `InternalId` contexts: optional `context = { type = "internal_id", value = "…" }` instead of `nip`.
   Low priority, but the model supports it from day one.
 - Paths: data `$XDG_DATA_HOME/ksef-mcp/` (default `~/.local/share/ksef-mcp/`), state
@@ -154,7 +180,11 @@ token_source = { keychain = { service = "ksef", account = "lab22" } }   # defaul
   the process.
 - Logging (`tracing`) never sees request bodies or `Authorization` headers. Tests feed a canary token
   through the full auth flow against a mock server and assert it appears in no log, error or output.
-- macOS Keychain goes through `security-framework` (already in the tree through `rustls-platform-verifier`).
+- macOS Keychain goes through `keyring-core` with `apple-native-keyring-store` (ADR-0017), which
+  reads the same generic passwords as the earlier direct `security-framework` calls. Linux later
+  needs only a Secret Service store crate.
+- Certificate profiles: the encrypted `.key` stays on disk. Its password is read per authentication,
+  the key is decrypted into memory (zeroised), used for one signature and dropped.
 - **Storing the token:** the `security add-generic-password … -w` prompt uses `getpass(3)`, which keeps
   only 128 characters and drops the rest without an error. Tokens in the 2027 format
   (`…|exp-YYYYMMDD|…`) have 129 characters. The README tells users to store the token through
@@ -380,7 +410,10 @@ ksef config check                     # validates config and token source (reads
 | `thiserror` | =2.0.21 | core | error types |
 | `zeroize` | =1.9.2 | core | secrets (already pulled in by aws-lc-rs) |
 | `tracing` | =0.1.44 | all | logging (already pulled in by rmcp) |
-| `security-framework` | =3.7.0 | core, macOS only | Keychain (already pulled in by rustls-platform-verifier) |
+| `keyring-core` | =1.1.0 | core | secret store API (ADR-0017) |
+| `apple-native-keyring-store` | =1.0.3 | core, macOS only | Keychain store; feature `keychain` (security-framework is now transitive) |
+| `pkcs8` | =0.11.0 | core | decrypt the certificate key; features `std`, `pem`, `encryption` (ADR-0017) |
+| `x509-cert` | =0.3.1 | core | certificate fields for XAdES (ADR-0017) |
 | `clap` | =4.6.10 | cli | argument parsing (derive) |
 | `anyhow` | =1.0.105 | bins | top-level errors |
 | `tracing-subscriber` | =0.3.23 | bins | stderr logs; features `fmt`, `std` only (no `env-filter`/regex) |
@@ -388,8 +421,8 @@ ksef config check                     # validates config and token source (reads
 | `schemars` | =1.2.3 | mcp | tool input/output schemas (comes with rmcp `server`) |
 
 Rejected: `zip` (15+ advisories in Sep–Oct 2026; TarGz avoids it), `chrono` (unmaintained),
-`rsa`/`aes`/`cbc`/`sha2`/`x509-cert` (duplicate aws-lc-rs), `keyring` 4 (split into several store
-crates; a direct `security-framework` dependency is smaller), `secret-service` (zbus tree; Linux postponed),
+`rsa`/`p256` (signing stays in aws-lc-rs), top-level `keyring` 4 (default features pull zbus and
+Windows; ADR-0017 uses keyring-core directly), XML-DSig crates (ADR-0017), `secret-service` (zbus tree; Linux postponed),
 `rusqlite` (not needed at this volume), `dirs`/`directories` (four lines of `std::env`),
 `secrecy` (last release 2024-10; our own 30-line type does the job), `ureq` (we need tokio for rmcp anyway).
 Exact transitive count is measured in step 2 with `cargo tree` and recorded.
@@ -415,6 +448,8 @@ Exact transitive count is measured in step 2 with `cargo tree` and recorded.
   Keychain under a `test` profile. The test env has no invoices for a fresh NIP. That's fine for auth
   and empty-result paths. Sending test invoices would need write endpoints, so it is not done from this
   repo. If needed, the user can create a few in the test web app.
+- **Certificate auth on TEST:** `crates/ksef-core/tests/live_test_xades.rs` generates a self-signed seal
+  certificate for a random NIP with `openssl` and needs no secrets (ADR-0017).
 - **Prod smoke test** (author's token): `ksef auth check`, then `ksef sync` for one role and one window,
   then `sync --month 2026-11 --out /tmp/…`, and compare with a manual web export.
 

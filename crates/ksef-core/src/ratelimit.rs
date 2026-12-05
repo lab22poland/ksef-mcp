@@ -141,6 +141,9 @@ impl Group {
             Endpoint::RateLimits => g("rateLimits", None, Limits::new(10, 30, 120)),
             Endpoint::AuthChallenge => g("authChallenge", None, Limits::per_second_only(60)),
             Endpoint::AuthKsefToken => g("authKsefToken", None, Limits::per_second_only(60)),
+            Endpoint::AuthXadesSignature => {
+                g("authXadesSignature", None, Limits::per_second_only(60))
+            }
             Endpoint::AuthStatusRev2 => g("authStatus", None, Limits::per_second_only(60)),
             Endpoint::AuthRedeem => g("authRedeem", None, Limits::per_second_only(60)),
             Endpoint::AuthRefresh => g("authRefresh", None, Limits::per_second_only(60)),

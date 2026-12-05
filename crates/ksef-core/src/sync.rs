@@ -35,9 +35,9 @@ pub enum SyncError {
     /// Reading or writing the local store failed.
     #[error(transparent)]
     Store(Box<StoreError>),
-    /// The KSeF token could not be read from its source.
-    #[error("cannot read the KSeF token: {0}")]
-    Token(#[from] crate::token::TokenError),
+    /// The token, or the certificate and its key, could not be loaded.
+    #[error(transparent)]
+    Credential(#[from] crate::auth::CredentialError),
     /// Authentication failed.
     #[error(transparent)]
     Auth(#[from] AuthError),

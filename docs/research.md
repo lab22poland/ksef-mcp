@@ -240,3 +240,28 @@ four roles, `sync_start` 2026-02-01, empty store):
 - **Aplikacja Podatnika addresses:** prod https://ap.ksef.mf.gov.pl (MF user manual, August 2026),
   TEST https://ap-test.ksef.mf.gov.pl.
 
+
+## Update 2026-12-05 (certificate authentication, issue #1)
+- **Token deadline re-checked:** Dz.U. 2025 poz. 1815, § 13 ust. 1 pkt 1 („Do: 1) dnia 31 grudnia
+  2026 r. …”) is in force. Its only amendment, Dz.U. 2026 poz. 169, changes point 2 (podpis
+  zaufany until 2026-02-13). Sources: dziennikustaw.gov.pl PDFs, ELI API (`DU/2025/1815`, status
+  „obowiązujący”). The draft amendment (RCL project 12416152, no. 138/2026) is still open. MF in
+  ksef-api#834 (2026-07-17): existing tokens are not revoked automatically on 2027-01-01, pending
+  the regulation. ksef-api#885: tokens issued before 2027 valid until 2027-11-30.
+- **XAdES flow** (`uwierzytelnianie.md`, `auth/podpis-xades.md`, OpenAPI): `POST /auth/xades-signature`,
+  `application/xml`, optional `verifyCertificateChain` (forces chain/OCSP checks on environments
+  that allow self-signed certificates), 202 with the same `AuthenticationInitResponse` as the token
+  flow. Schema `authv2.xsd` (namespace `…/auth/token/2.0`; 2.1 differs only in IP regexes).
+  Enveloped or enveloping, not detached. C14N 1.0/1.1/exclusive, SHA-256, RSA ≥ 2048 or ECDSA
+  ≥ P-256 with R‖S. Status 460 for certificate errors. Qualified certificates may stay „w toku”
+  while KSeF checks OCSP/CRL.
+- **Certificates:** requested in Aplikacja Podatnika (not with a token, § 13 ust. 2), valid up to
+  2 years, `.crt` (PEM) plus a password-protected `.key`. The MF sample key („wygenerowany z aplikacji
+  podatnika”, ksef-client-java 3.0.8) is PKCS#8 PBES2, PBKDF2-HMAC-SHA256, 100,000 iterations,
+  AES-256-CBC, EC P-256. A certificate carries no permissions of its own (`certyfikaty-KSeF.md`).
+  API 2.11.0 can limit it to one context (`OU = nip-…` in the CSR, from 2027-01-01 on prod).
+- **TEST, 2026-12-05:** self-signed seal certificates (`organizationIdentifier = VATPL-<random NIP>`)
+  authenticate. KSeF reports „Pieczęć kwalifikowana”, accepts the RFC 4514 issuer with
+  `2.5.4.97=#…`, enforces the signed IP binding, and a sync of one role works.
+- **Libraries:** see `docs/dependencies.md` and ADR-0017. `der` 0.8.3 cannot stream-decode the PBES2
+  parameters straight from PEM (`Reader` error at offset 18), while decoding the same bytes as DER works.
