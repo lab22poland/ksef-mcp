@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/agent-skills.md`: how to build your own skills on top of ksef-mcp, with a template.
 - `AGENTS.md` for coding agents, pointing to the development guide in `CLAUDE.md`.
 
+### Changed
+- The README install section clones from https://github.com/lab22poland/ksef-mcp.
+
 ### Fixed
 - `CLAUDE.md` named the month copy `ksef invoices sync --month`; the command is
   `ksef sync --month`.

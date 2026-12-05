@@ -111,6 +111,5 @@ Only after the maintainer has reviewed the repository and decided to publish it:
    if the tagged code is wrong).
 3. Enable Dependabot or equivalent alerts and branch protection for `main`. `SECURITY.md`
    already names the e-mail contact; GitHub private vulnerability reporting is optional.
-4. Add the repository URL to `README.md` (the install section uses a placeholder) and, if
-   wanted, a GitHub Release with the changelog section of the version. Prebuilt binaries are not
+4. If wanted, a GitHub Release with the changelog section of the version. Prebuilt binaries are not
    offered: they would need Developer ID signing and notarisation.

@@ -108,8 +108,8 @@ Key points:
    `docs/release.md` (first version 0.1.0, ends at a local annotated tag) written. Step 5 is complete.
 
 ## Git, commits and changelog
-- Commit identity for this repo: the user's `@lab22.pl` address (set in the local git config). Publishing
-  to GitHub happens only after the user's review – don't add a remote or push unless asked.
+- Commit identity for this repo: the maintainer's address from the local git config. The repository
+  is https://github.com/lab22poland/ksef-mcp (remote `origin`) – don't push unless the user asks.
 - **Commit at each milestone** (a completed work-plan step or a self-contained part of one), after
   fmt/clippy/tests pass. Not in between unless the user asks.
 - `CHANGELOG.md` follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/): an
@@ -119,6 +119,6 @@ Key points:
   the Keep a Changelog groups that apply (`Added:`, `Changed:`, …) listing the user-visible changes.
 
 ## Downstream user
-`~/workspace/monthly-report` (also at `~/workspace/...`) will use
-`ksef sync --month` to replace the manual KSeF export into `a download folder`. Its scripts
+The maintainer's monthly invoice report (a separate, private repository) uses `ksef sync --month`
+in place of the manual KSeF web export. Its scripts
 read `<ksefNumber>.xml` (FA(3)) with the fields `P_1`, `P_2`, `P_15`, `Podmiot1/2`, `RodzajFaktury`.

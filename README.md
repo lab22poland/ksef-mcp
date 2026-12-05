@@ -62,7 +62,7 @@ Requirements: macOS, [rustup](https://rustup.rs) and the Xcode command-line tool
 installs it automatically the first time you build inside the repository.
 
 ```sh
-git clone <repository URL> ksef-mcp
+git clone https://github.com/lab22poland/ksef-mcp.git
 cd ksef-mcp
 cargo install --locked --path crates/ksef-cli   # installs `ksef`
 cargo install --locked --path crates/ksef-mcp   # installs `ksef-mcp`
