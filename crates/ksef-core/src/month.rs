@@ -13,7 +13,8 @@ use std::str::FromStr;
 
 use serde::Serialize;
 
-use crate::store::StoredInvoice;
+use crate::store::{StoredInvoice, SyncState};
+use crate::sync::SyncPlan;
 use crate::{Role, paths};
 
 /// Name of the metadata file in the output folder (as in a KSeF export package).
@@ -184,6 +185,57 @@ pub fn copy_month(
     report.metadata_written =
         write_if_changed(&out.join(METADATA_FILE), metadata.as_bytes())?.is_some();
     Ok(report)
+}
+
+/// Today's date in Europe/Warsaw, where month boundaries are drawn (design §3). Falls back to
+/// the system time zone if the time zone database lacks Europe/Warsaw.
+#[must_use]
+pub fn today() -> jiff::civil::Date {
+    jiff::Timestamp::now()
+        .in_tz("Europe/Warsaw")
+        .map_or_else(|_| jiff::ZonedDateTime::now().date(), |z| z.date())
+}
+
+/// Warnings about how complete a copied month is: the sync stopped part-way (`stopped`), the
+/// month starts before the date the store covers for the roles of `plan`, or the month is not
+/// over on `today`.
+#[must_use]
+pub fn completeness_warnings(
+    m: Month,
+    state: &SyncState,
+    plan: &SyncPlan,
+    stopped: bool,
+    today: jiff::civil::Date,
+) -> Vec<String> {
+    let mut w = Vec::new();
+    if stopped {
+        w.push(format!(
+            "the sync stopped before it finished, so {m} may be incomplete; run the same sync again later to add the rest"
+        ));
+    }
+    let covered_from = plan
+        .roles
+        .iter()
+        .map(|r| {
+            state
+                .roles
+                .get(r)
+                .and_then(|s| s.sync_start)
+                .unwrap_or(plan.sync_start)
+        })
+        .max()
+        .unwrap_or(plan.sync_start);
+    if m.first_day() < covered_from {
+        w.push(format!(
+            "the local store holds invoices stored in KSeF from {covered_from} on; invoices of {m} stored earlier are missing (set sync_start earlier for a new store)"
+        ));
+    }
+    if m.last_day() >= today {
+        w.push(format!(
+            "{m} is not over yet; later invoices will appear in a later run"
+        ));
+    }
+    w
 }
 
 #[cfg(test)]

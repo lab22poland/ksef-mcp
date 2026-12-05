@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- MCP server `ksef-mcp --profile NAME [--profile …]` (stdio, design §4, ADR-0011) with four tools:
+  - `status`: store statistics, per-role checkpoints, next allowed sync and rate budget of the
+    pinned profiles, without any network call;
+  - `search_invoices`: filters over the local store (role, issue dates, seller/buyer NIP, invoice
+    number, seller/buyer name, type, currency, gross amount range compared as exact decimals),
+    paginated with at most 100 results per page; PEF and FA_RR invoices are listed too;
+  - `get_invoice`: metadata summary, key fields parsed from the stored FA(2)/FA(3) XML (optionally
+    up to 100 line items) and the absolute XML path; raw XML is never returned;
+  - `sync`: the incremental sync (never forced past the 15-minute rule), optionally narrowed to
+    roles, and an optional copy of one month to an absolute `out_dir` like `ksef sync --month`.
+  Results carry `structuredContent` with output schemas. Seller-written text sits in `untrusted`
+  sub-objects, cleaned of control and bidi characters and capped (names 256, line text 256, notes
+  512 characters) with a truncation flag. Tools can only use the profiles pinned on the command line.
+- `examples/.mcp.json` and `examples/README.md`: a project-scoped MCP configuration.
+- `ksef_core::decimal`: exact comparison of decimal numbers written as text.
+- `month::completeness_warnings` and `month::today` (moved from the CLI, shared with MCP `sync`),
+  and `token::TRUNCATION_HINT`.
 - `ksef sync [--role R]... [--force] [--month YYYY-MM --out DIR]`: runs the incremental sync and
   prints per-role results (`--json` gives a stable summary). With `--month`, copies the invoices
   issued in that month (for the synced roles) to DIR as flat `<ksefNumber>.xml` plus a

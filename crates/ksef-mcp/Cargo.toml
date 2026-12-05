@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+jiff.workspace = true
 ksef-core.workspace = true
 rmcp.workspace = true
 schemars.workspace = true
@@ -23,6 +24,10 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+# The `client` feature is for the in-process end-to-end test only (adds tokio-stream).
+rmcp = { workspace = true, features = ["client"] }
 
 [lints]
 workspace = true

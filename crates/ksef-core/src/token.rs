@@ -185,6 +185,9 @@ fn finish(origin: &'static str, mut bytes: Zeroizing<Vec<u8>>) -> Result<SecretS
     }
 }
 
+/// What to tell the user when [`TokenHints::looks_truncated`] is set and authentication failed.
+pub const TRUNCATION_HINT: &str = "the stored token looks cut short (macOS `security add-generic-password -w` prompts keep only 128 characters). Store it again without the prompt: printf 'add-generic-password -U -s <service> -a <account> -w \"%s\"\\n' \"$(pbpaste)\" | security -i; pbcopy < /dev/null";
+
 /// Non-secret information read from the token format, if it matches the informal MF format
 /// `{ref}|nip-{NIP}|[exp-YYYYMMDD|]{secret}` (ksef-api#885). Missing fields mean "unknown".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

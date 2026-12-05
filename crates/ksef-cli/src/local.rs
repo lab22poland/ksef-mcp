@@ -14,7 +14,7 @@ use ksef_core::export::PartDownloader;
 use ksef_core::fa;
 use ksef_core::http::ApiClient;
 use ksef_core::metadata::Summary;
-use ksef_core::month::{self, Month, MonthReport};
+use ksef_core::month::{self, MonthReport};
 use ksef_core::ratelimit::Budget;
 use ksef_core::store::{IngestReport, JsonStore, Store, StoredInvoice, SyncState};
 use ksef_core::sync::{self, RoleOutcome, RoleSummary, StartGap, SyncPlan};
@@ -137,45 +137,6 @@ fn print_role(role: Role, outcome: &RoleOutcome) {
     }
 }
 
-/// Warnings about how complete a copied month is.
-fn month_warnings(
-    m: Month,
-    state: &SyncState,
-    plan: &SyncPlan,
-    stopped: bool,
-    today: jiff::civil::Date,
-) -> Vec<String> {
-    let mut w = Vec::new();
-    if stopped {
-        w.push(format!(
-            "the sync stopped before it finished, so {m} may be incomplete; run the same command again later to add the rest"
-        ));
-    }
-    let covered_from = plan
-        .roles
-        .iter()
-        .map(|r| {
-            state
-                .roles
-                .get(r)
-                .and_then(|s| s.sync_start)
-                .unwrap_or(plan.sync_start)
-        })
-        .max()
-        .unwrap_or(plan.sync_start);
-    if m.first_day() < covered_from {
-        w.push(format!(
-            "the local store holds invoices stored in KSeF from {covered_from} on; invoices of {m} stored earlier are missing (set sync_start earlier for a new store)"
-        ));
-    }
-    if m.last_day() >= today {
-        w.push(format!(
-            "{m} is not over yet; later invoices will appear in a later run"
-        ));
-    }
-    w
-}
-
 /// `ksef sync [--role R]... [--force] [--month YYYY-MM --out DIR]`.
 pub(crate) async fn sync(cli: &Cli, args: &SyncArgs) -> anyhow::Result<()> {
     let config = load_config()?;
@@ -255,11 +216,8 @@ pub(crate) async fn sync(cli: &Cli, args: &SyncArgs) -> anyhow::Result<()> {
             let roles: Vec<Role> = plan.roles.clone();
             let r = month::copy_month(&invoices, store.dir(), m, &roles, out)
                 .with_context(|| format!("cannot copy {m} to {}", out.display()))?;
-            // Month boundaries are in Europe/Warsaw (design §3).
-            let today = jiff::Timestamp::now()
-                .in_tz("Europe/Warsaw")
-                .map_or_else(|_| jiff::ZonedDateTime::now().date(), |z| z.date());
-            (Some(r), month_warnings(m, &state, &plan, stopped, today))
+            let warnings = month::completeness_warnings(m, &state, &plan, stopped, month::today());
+            (Some(r), warnings)
         }
         _ => (None, Vec::new()),
     };
@@ -798,57 +756,6 @@ pub(crate) async fn status(cli: &Cli) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn state_with(role: Role, from: jiff::civil::Date) -> SyncState {
-        let mut roles = std::collections::BTreeMap::new();
-        roles.insert(
-            role,
-            ksef_core::store::RoleState {
-                sync_start: Some(from),
-                ..Default::default()
-            },
-        );
-        SyncState {
-            version: 1,
-            nip: "6772381519".into(),
-            environment: ksef_core::Environment::Test,
-            roles,
-        }
-    }
-
-    fn plan(roles: &[Role], start: jiff::civil::Date) -> SyncPlan {
-        SyncPlan {
-            roles: roles.to_vec(),
-            sync_start: start,
-            force: false,
-        }
-    }
-
-    #[test]
-    fn month_warnings_cover_stops_gaps_and_open_months() {
-        let m: Month = "2026-11".parse().expect("month");
-        let feb = jiff::civil::date(2026, 2, 1);
-        let dec = jiff::civil::date(2026, 12, 5);
-        let st = state_with(Role::Buyer, feb);
-        assert!(month_warnings(m, &st, &plan(&[Role::Buyer], feb), false, dec).is_empty());
-        assert_eq!(
-            month_warnings(m, &st, &plan(&[Role::Buyer], feb), true, dec).len(),
-            1
-        );
-        // The buyer role was first synced from 2026-11-15: early November is not covered.
-        let st = state_with(Role::Buyer, jiff::civil::date(2026, 11, 15));
-        let w = month_warnings(m, &st, &plan(&[Role::Buyer], feb), false, dec);
-        assert!(w[0].contains("2026-11-15"), "{w:?}");
-        // The month is still running.
-        let w = month_warnings(
-            m,
-            &state_with(Role::Buyer, feb),
-            &plan(&[Role::Buyer], feb),
-            false,
-            jiff::civil::date(2026, 11, 20),
-        );
-        assert!(w[0].contains("not over"), "{w:?}");
-    }
 
     #[test]
     fn safe_text_strips_escapes_and_marks_truncation() {

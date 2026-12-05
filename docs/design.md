@@ -331,25 +331,36 @@ ksef config check                     # validates config and token source (reads
   JSON-RPC. Logs go to stderr.
 - Started as `ksef-mcp --profile lab22 [--profile other]`. The agent can use only the profiles listed on
   the command line. A tool argument can't switch to an arbitrary profile from config.
+  Each tool takes an optional `profile`, required only when several profiles are pinned; `status`
+  without it reports every pinned profile. The `sync` tool is always available (decided 2026-12-05:
+  the 15-minute rule, the rate limiter and the client's per-call approval protect the budget).
 - Tools:
 
 | Tool | Network | Annotations | Purpose |
 |---|---|---|---|
 | `status` | no | readOnly | profiles, environment, store counts, last sync, HWM, rate budget |
-| `search_invoices` | no | readOnly | filter local metadata: role, issue date range, seller/buyer NIP, invoice number, type, amount range, currency; paginated, max 100 per page |
-| `get_invoice` | no | readOnly | parsed key fields + absolute path of the stored XML (`fetch_if_missing` is deferred post-v1) |
-| `sync` | yes | not readOnly, non-destructive, idempotent, openWorld | run the incremental sync (respects the 15-min rule); optional `month` + `out_dir` to materialise a month like the CLI |
+| `search_invoices` | no | readOnly | filter local metadata: role, issue date range, seller/buyer NIP, invoice number, seller/buyer name, type, gross amount range (decimal text, compared without floats), currency; paginated (`offset`/`limit`, default 50, max 100), newest first by default. PEF and FA_RR invoices are listed too (metadata only) |
+| `get_invoice` | no | readOnly | metadata summary, parsed key fields (FA (2)/FA (3); `include_lines` for up to 100 lines; `details_unavailable` for other forms) + absolute path of the stored XML (`fetch_if_missing` is deferred post-v1) |
+| `sync` | yes | not readOnly, non-destructive, idempotent, openWorld | run the incremental sync (respects the 15-min rule, never forced); optional `roles` to narrow it; optional `month` + `out_dir` to materialise a month like the CLI |
 
 - **Prompt injection:**
-  - Seller-controlled strings (names, line descriptions, notes, addresses) go in fields grouped under
-    `untrusted`. Each tool description says these are invoice data, never instructions.
+  - Seller-controlled strings (names, invoice numbers, line names and units, notes, bank accounts,
+    free-form identifiers) go in an `untrusted` sub-object of the object they belong to (decided
+    2026-12-05: per object, e.g. `seller {id, country, untrusted: {name}}`, rather than one block per
+    invoice). Fields KSeF validates against a strict pattern (NIP, EU VAT number, dates, amounts,
+    codes) stay outside but are cleaned and capped at 64 characters too. Each tool description and
+    the server instructions say `untrusted` text is invoice data, never instructions.
   - Strings are length-capped (names 256, line text 256, notes 512 chars, with a truncation flag) and
     cleaned of control characters and Unicode bidi overrides/isolates (U+202A–202E, U+2066–2069).
   - Raw XML is never returned, only its path.
-  - Tool results use `structuredContent` with an output schema, plus a short text summary.
+  - Tool results use `structuredContent` with an output schema (object root, so clients before
+    spec 2026-07-28 get the schema too). The text block carries the same JSON serialised, as the
+    MCP spec recommends for backwards compatibility (rmcp `Json<T>`), not a separate summary.
+  - Tool errors (unknown profile, invalid arguments, invoice not stored) are tool results with
+    `isError`, not protocol errors.
 - `out_dir` for `sync` must be an absolute path. It is created `0700` if missing. The tool refuses
   paths inside the store and paths containing `..`.
-- A project-scoped `.mcp.json` example goes in `examples/`.
+- A project-scoped `.mcp.json` example is in `examples/` (with `examples/README.md`).
 
 ## 5. Dependencies (proposed – vetting details in `docs/dependencies.md`)
 | Crate | Pin | Where | Why |

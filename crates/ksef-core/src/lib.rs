@@ -6,6 +6,7 @@
 pub mod auth;
 pub mod config;
 pub mod crypto;
+pub mod decimal;
 pub mod endpoint;
 pub mod environment;
 pub mod export;

@@ -143,3 +143,54 @@ fn a_missing_stored_xml_is_an_error() {
     .expect_err("missing");
     assert!(matches!(err, MonthError::Io { .. }), "{err}");
 }
+
+fn state_with(role: Role, from: jiff::civil::Date) -> SyncState {
+    let mut roles = std::collections::BTreeMap::new();
+    roles.insert(
+        role,
+        crate::store::RoleState {
+            sync_start: Some(from),
+            ..Default::default()
+        },
+    );
+    SyncState {
+        version: 1,
+        nip: "6772381519".into(),
+        environment: Environment::Test,
+        roles,
+    }
+}
+
+fn plan(roles: &[Role], start: jiff::civil::Date) -> SyncPlan {
+    SyncPlan {
+        roles: roles.to_vec(),
+        sync_start: start,
+        force: false,
+    }
+}
+
+#[test]
+fn completeness_warnings_cover_stops_gaps_and_open_months() {
+    let m = month("2026-11");
+    let feb = jiff::civil::date(2026, 2, 1);
+    let dec = jiff::civil::date(2026, 12, 5);
+    let st = state_with(Role::Buyer, feb);
+    assert!(completeness_warnings(m, &st, &plan(&[Role::Buyer], feb), false, dec).is_empty());
+    assert_eq!(
+        completeness_warnings(m, &st, &plan(&[Role::Buyer], feb), true, dec).len(),
+        1
+    );
+    // The buyer role was first synced from 2026-11-15: early November is not covered.
+    let st = state_with(Role::Buyer, jiff::civil::date(2026, 11, 15));
+    let w = completeness_warnings(m, &st, &plan(&[Role::Buyer], feb), false, dec);
+    assert!(w[0].contains("2026-11-15"), "{w:?}");
+    // The month is still running.
+    let w = completeness_warnings(
+        m,
+        &state_with(Role::Buyer, feb),
+        &plan(&[Role::Buyer], feb),
+        false,
+        jiff::civil::date(2026, 11, 20),
+    );
+    assert!(w[0].contains("not over"), "{w:?}");
+}

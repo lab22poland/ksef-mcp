@@ -97,8 +97,8 @@ Key points:
    Status 2026-12-05: auth, refresh and IP binding verified on TEST; `ksef auth check` passes on
    prod. The one-month sync moves to step 4 together with the sync engine.
 4. Sync engine and local store, CLI commands, then the MCP server and a project-scoped `.mcp.json` example.
-   Status 2026-12-05: milestones 1–4 done (rate limiter, export pipeline, store + sync engine, FA(3)
-   parser + CLI). Next: milestone 5 (MCP tools), then 6 (prod check of one month).
+   Status 2026-12-05: milestones 1–5 done (rate limiter, export pipeline, store + sync engine, FA(3)
+   parser + CLI, MCP tools + `examples/.mcp.json`). Next: milestone 6 (prod check of one month).
 5. README for users: install (macOS), config, token creation in Aplikacja Podatnika („Tokeny” →
    „Generuj token” → only „przeglądanie faktur”), security notes, limitations. Then the release checklist.
 

@@ -41,6 +41,7 @@ Known duplicates: `syn` 2 and 3 (proc-macro ecosystem transition, build time onl
 | tracing-subscriber | =0.3.23 | stderr logs | tokio-rs | 2026-12-05 | added | 6 | RUSTSEC-2025-0055 fixed in 0.3.20. Features `fmt`, `std` only. MIT |
 | rmcp | =3.12.1 | MCP SDK | modelcontextprotocol | 2026-12-05 | added | 68 | All advisories (RUSTSEC-2026-0189/0457/0461/0462, GHSA-…) are in HTTP/OAuth transports, fixed by ≤3.9.0, and not compiled with our features: `default-features=false`, `server`, `macros`, `transport-io`. The default `chrono` feature is dropped. Apache-2.0 |
 | schemars | =1.2.3 | tool schemas | GREsau | 2026-12-05 | added | 16 | Pulled in by rmcp `server`. MIT |
+| tokio-stream | 0.1.19 (transitive, dev only) | rmcp `client` feature for the in-process MCP end-to-end test | tokio-rs | 2026-12-05 | added (dev) | 3 | Not a direct dependency: `ksef-mcp` enables rmcp's `client` feature in `[dev-dependencies]` only, so release binaries don't contain it (resolver 3 keeps dev features out of normal builds). No advisories. MIT |
 
 ## Rejected
 | Crate | Reason |
