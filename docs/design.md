@@ -51,6 +51,8 @@ Consequences:
   Ministerstwo Finansów, valid to 2027-09-29, and the recomputed `publicKeyId` matches for both.
 - The challenge response includes `timestampMs` (int64), which we use directly, and `clientIp`.
 - Optional `authorizationPolicy.allowedIps` binds the access token to IPv4 addresses (ADR-0008).
+  **Checked live on TEST on 2026-12-05:** a token bound to a foreign address is refused with
+  HTTP 403 "Żądanie pochodzi z adresu IP innego niż wskazany podczas uwierzytelnienia".
 - `X-Error-Format: problem-details` gives uniform `application/problem+json` errors for 400/429.
   401/403 already use it. We always send it.
 
@@ -93,6 +95,10 @@ Consequences:
   `https://api.ksef.mf.gov.pl/v2`. URLs returned by the API use the host of the environment called.
 - Invoice size: max 1 MB, 3 MB with attachment (`limity/limity.md`).
 - Access token: about 15 minutes (`exp`/`validUntil`). Refresh token: up to 7 days. Redeem is single use.
+- `GET /rate-limits` reports `-1` for disabled limits (seen for the `global` group), although the
+  spec only says `int32`. Negative means "no limit".
+- New tokens on TEST already use the 2027 format with `exp-YYYYMMDD`, with a default validity of
+  90 days, as announced in ksef-api#885.
 
 ## 2. Architecture
 
@@ -149,6 +155,16 @@ token_source = { keychain = { service = "ksef", account = "lab22" } }   # defaul
 - Logging (`tracing`) never sees request bodies or `Authorization` headers. Tests feed a canary token
   through the full auth flow against a mock server and assert it appears in no log, error or output.
 - macOS Keychain goes through `security-framework` (already in the tree through `rustls-platform-verifier`).
+- **Storing the token:** the `security add-generic-password … -w` prompt uses `getpass(3)`, which keeps
+  only 128 characters and drops the rest without an error. Tokens in the 2027 format
+  (`…|exp-YYYYMMDD|…`) have 129 characters. The README tells users to store the token through
+  `security -i` (command on stdin, not argv). `ksef config check` and failed auth flag a stored
+  token that looks truncated (exactly 128 characters, or a secret part that isn't 64 hex digits).
+- **Keychain prompts during development:** "Always Allow" is bound to the binary's code signature.
+  Cargo builds are ad-hoc signed, so every rebuild is a new identity and macOS prompts again.
+  Developers can read the token through Apple-signed `/usr/bin/security` with `token_command`,
+  since that tool created the item and is already on its access list. Release builds installed once
+  keep their "Always Allow" until the next upgrade.
 - **v1 targets macOS only** (ADR-0007). Linux (Secret Service, CI, packaging) is postponed. The code
   avoids needless macOS-only constructs outside the secret-store module, so a port stays cheap.
 

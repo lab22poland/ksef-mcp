@@ -15,6 +15,7 @@ flate2.workspace = true
 jiff.workspace = true
 reqwest.workspace = true
 roxmltree.workspace = true
+rustls-pki-types.workspace = true
 rustls-webpki.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -27,6 +28,10 @@ zeroize.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework.workspace = true
+
+[dev-dependencies]
+# Extra tokio features for the in-process mock KSeF server used by unit tests.
+tokio = { workspace = true, features = ["net", "io-util", "rt-multi-thread"] }
 
 [lints]
 workspace = true

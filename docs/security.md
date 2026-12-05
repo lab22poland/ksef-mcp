@@ -15,6 +15,8 @@
 | MITM | TLS via rustls with the OS trust store (`rustls-platform-verifier`, ADR-0006), no CA bypass flags, fixed per-environment base URLs, redirects disabled. Export part URLs must be https on an allowed host and get no `Authorization` header. |
 | Leaked access JWT | Kept in memory only, about 15 min lifetime. Optional binding to the current public IPv4 via `authorizationPolicy` (ADR-0008). |
 | API abuse leading to an MF block | Persistent client-side rate limiter shared by all processes, honours `Retry-After`, never sends a request it knows will exceed a limit (ADR-0010). |
+| Token stored cut short by the macOS `security -w` prompt (128-character `getpass` limit) | README recommends `security -i`. `ksef config check` and failed auth flag a token that looks truncated, without showing it. |
+| Token exposure when read through a command | `token_command` runs without a shell, the token travels through a pipe (never argv), output is capped at 1 KiB, never echoed, and zeroised. |
 | Wrong environment (prod vs test) | Environment is explicit in the profile and shown in `ksef auth check` output. |
 | Local data exposure | Downloaded XML and caches go only where the user asks (`--out`) or to the XDG data dir, never to the repo. |
 

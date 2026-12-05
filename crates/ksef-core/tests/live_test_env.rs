@@ -1,0 +1,93 @@
+//! Live tests against the KSeF TEST environment (design §6). Ignored by default; never run in CI.
+//!
+//! Anonymous checks:   cargo test -p ksef-core --test live_test_env -- --ignored anonymous
+//! With a token:       KSEF_MCP_LIVE_PROFILE=test cargo test -p ksef-core --test live_test_env -- --ignored
+//!
+//! `KSEF_MCP_LIVE_PROFILE` names a profile in the normal configuration file (never a token).
+//! The profile must use `environment = "test"`; anything else is refused.
+
+use std::net::Ipv4Addr;
+
+use ksef_core::auth::{self, AuthOptions};
+use ksef_core::crypto::{self, KeyUsage, PublicKeyCertificate};
+use ksef_core::http::{ApiClient, ApiError};
+use ksef_core::{Config, Endpoint, Environment, limits, token};
+
+fn test_api() -> ApiClient {
+    ApiClient::new(Environment::Test).expect("client")
+}
+
+#[tokio::test]
+#[ignore = "talks to the live KSeF TEST environment"]
+async fn anonymous_public_keys_and_challenge() {
+    let api = test_api();
+    let certs: Vec<PublicKeyCertificate> = api
+        .get(Endpoint::PublicKeyCertificates, &[], None)
+        .await
+        .expect("public keys");
+    let now = jiff::Timestamp::now();
+    for usage in [
+        KeyUsage::KsefTokenEncryption,
+        KeyUsage::SymmetricKeyEncryption,
+    ] {
+        crypto::select_key(&certs, usage, now).expect("valid key with matching publicKeyId");
+    }
+    let challenge: serde_json::Value = api
+        .post::<(), _>(Endpoint::AuthChallenge, None, None)
+        .await
+        .expect("challenge");
+    assert_eq!(challenge["challenge"].as_str().map(str::len), Some(36));
+    assert!(challenge["timestampMs"].as_i64().is_some());
+}
+
+#[tokio::test]
+#[ignore = "talks to the live KSeF TEST environment and reads a token from the Keychain"]
+async fn token_auth_refresh_and_ip_binding() {
+    let Ok(name) = std::env::var("KSEF_MCP_LIVE_PROFILE") else {
+        eprintln!("KSEF_MCP_LIVE_PROFILE not set; skipping");
+        return;
+    };
+    let config = Config::load(&Config::default_path().expect("path")).expect("config");
+    let profile = config.profile(Some(&name)).expect("profile");
+    assert_eq!(
+        profile.environment,
+        Environment::Test,
+        "live tests run only against the TEST environment"
+    );
+    let token = token::read_token(profile).expect("token");
+    let api = test_api();
+
+    // Normal session: an authenticated call works, and refresh works.
+    let mut session = auth::authenticate(&api, &profile.nip, &token, AuthOptions::default())
+        .await
+        .expect("authenticates");
+    let limits = limits::fetch(&api, &session).await.expect("rate limits");
+    assert!(limits.contains_key("invoiceMetadata"));
+    session.refresh(&api).await.expect("refresh");
+    limits::fetch(&api, &session)
+        .await
+        .expect("rate limits with refreshed token");
+
+    // Session bound to an address we don't have: KSeF must refuse the access token.
+    let bound = auth::authenticate(
+        &api,
+        &profile.nip,
+        &token,
+        AuthOptions {
+            bind_ip_override: Some(Ipv4Addr::new(192, 0, 2, 1)),
+            ..AuthOptions::default()
+        },
+    )
+    .await
+    .expect("authenticates with a foreign IP binding");
+    assert!(bound.ip_bound);
+    match limits::fetch(&api, &bound).await {
+        Err(ApiError::Http {
+            status, problem, ..
+        }) => {
+            eprintln!("IP binding enforced: HTTP {status}: {problem}");
+            assert!(status == 401 || status == 403, "unexpected status {status}");
+        }
+        other => panic!("access token bound to 192.0.2.1 was accepted: {other:?}"),
+    }
+}

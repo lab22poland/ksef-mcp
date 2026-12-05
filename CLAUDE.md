@@ -56,7 +56,13 @@ Key points:
   `sync_start`, `token_source`, optional `bind_ip`.
 - **Token sources:** macOS Keychain via `security-framework` (default service `ksef`, account = profile
   name) and `token_command` (argv array, no shell). No env-var or file token.
-  Development setup: a Keychain item with service `ksef` and the profile name as account.
+  Development setup: Keychain items with service `ksef`, one account per profile (for example a
+  prod profile and `test` for TEST). **Never store a token through the `security … -w` prompt**: macOS `getpass` keeps only
+  128 characters and 2027-format tokens have 129. Use
+  `printf 'add-generic-password -U -s ksef -a <account> -w "%s"\n' "$(pbpaste)" | security -i; pbcopy < /dev/null`.
+  During development the profiles read the token through `token_source = { command =
+  ["/usr/bin/security", "find-generic-password", "-s", "ksef", "-a", "<account>", "-w"] }`, because
+  rebuilt ad-hoc-signed binaries get a new Keychain identity and re-prompt on every build.
 - **Auth (ADR-0008):** challenge -> RSA-OAEP-SHA256(`token|timestampMs`) with `publicKeyId` ->
   `POST /auth/ksef-token` -> poll **`GET /auth/rev2/{ref}`** (the non-rev2 one is deprecated on prod) ->
   redeem -> refresh. Tokens in memory only. IP binding is opt-in per profile.
@@ -86,6 +92,8 @@ Key points:
    stores it in the Keychain under a `test` profile. Live tests are `#[ignore]`d and run only against
    `environment = "test"`. Then a read-only smoke test on prod with the author's token:
    `ksef auth check`, then a sync of one month.
+   Status 2026-12-05: auth, refresh and IP binding verified on TEST; `ksef auth check` passes on
+   prod. The one-month sync moves to step 4 together with the sync engine.
 4. Sync engine and local store, CLI commands, then the MCP server and a project-scoped `.mcp.json` example.
 5. README for users: install (macOS), config, token creation in Aplikacja Podatnika („Tokeny” →
    „Generuj token” → only „przeglądanie faktur”), security notes, limitations. Then the release checklist.

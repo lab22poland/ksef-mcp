@@ -3,8 +3,20 @@
 //! Design: `docs/design.md`. Decisions: `docs/adr/`.
 //! This crate must never call an endpoint that is not listed in [`Endpoint`] (ADR-0004).
 
+pub mod auth;
+pub mod config;
+pub mod crypto;
 pub mod endpoint;
 pub mod environment;
+pub mod http;
+pub mod limits;
+pub mod secret;
+pub mod token;
 
+#[cfg(test)]
+mod test_server;
+
+pub use config::{Config, Nip, Profile, Role, TokenSource};
 pub use endpoint::{Endpoint, Method};
 pub use environment::Environment;
+pub use secret::SecretString;

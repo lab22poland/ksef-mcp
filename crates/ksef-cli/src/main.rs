@@ -5,6 +5,8 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+mod commands;
+
 #[derive(Debug, Parser)]
 #[command(
     name = "ksef",
@@ -125,21 +127,51 @@ enum Role {
     Authorised,
 }
 
-fn main() -> ExitCode {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
     let cli = Cli::parse();
     init_logging(cli.verbose);
-    tracing::debug!(?cli, "parsed arguments");
+    match run(&cli).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("ksef: {e:#}");
+            exit_code(&e)
+        }
+    }
+}
 
-    let name = match &cli.command {
-        Command::Auth(AuthCommand::Check) => "auth check",
-        Command::Sync(_) => "sync",
-        Command::Invoices(InvoicesCommand::List(_)) => "invoices list",
-        Command::Invoices(InvoicesCommand::Get(_)) => "invoices get",
-        Command::Status => "status",
-        Command::Config(ConfigCommand::Check) => "config check",
-    };
-    eprintln!("ksef: `{name}` is not implemented yet");
+/// Exit codes from design §3: 1 error, 2 usage (clap), 3 auth failure, 4 rate budget exhausted.
+fn exit_code(e: &anyhow::Error) -> ExitCode {
+    use ksef_core::auth::AuthError;
+    use ksef_core::http::ApiError;
+    for cause in e.chain() {
+        if let Some(AuthError::Api(ApiError::RateLimited { .. })) = cause.downcast_ref() {
+            return ExitCode::from(4);
+        }
+        if matches!(cause.downcast_ref(), Some(ApiError::RateLimited { .. })) {
+            return ExitCode::from(4);
+        }
+        if cause.downcast_ref::<AuthError>().is_some() {
+            return ExitCode::from(3);
+        }
+    }
     ExitCode::FAILURE
+}
+
+async fn run(cli: &Cli) -> anyhow::Result<()> {
+    match &cli.command {
+        Command::Config(ConfigCommand::Check) => commands::config_check(cli),
+        Command::Auth(AuthCommand::Check) => commands::auth_check(cli).await,
+        other => {
+            let name = match other {
+                Command::Sync(_) => "sync",
+                Command::Invoices(InvoicesCommand::List(_)) => "invoices list",
+                Command::Invoices(InvoicesCommand::Get(_)) => "invoices get",
+                _ => "status",
+            };
+            anyhow::bail!("`{name}` is not implemented yet")
+        }
+    }
 }
 
 fn init_logging(verbose: u8) {

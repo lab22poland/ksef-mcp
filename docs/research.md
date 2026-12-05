@@ -107,3 +107,19 @@ Additional sources:
 - https://github.com/CIRFMF/ksef-api/issues/834, https://github.com/CIRFMF/ksef-api/issues/885
 - https://github.com/composefs/tar-rs/issues/450
 - https://api.osv.dev (RustSec advisories, queried 2026-12-05)
+
+## Update 2026-12-05 (step 3, live checks)
+- Token auth works end-to-end on TEST and prod with `GET /auth/rev2/{ref}`. Access token about
+  15 min, refresh token 7 days. `POST /auth/token/refresh` works.
+- `authorizationPolicy.allowedIps` is enforced: an access token bound to 192.0.2.1 got HTTP 403
+  ("Żądanie pochodzi z adresu IP innego niż wskazany podczas uwierzytelnienia").
+- `GET /rate-limits` on TEST and prod: invoiceMetadata 8/16/20, invoiceExport 8/16/20,
+  invoiceExportStatus 10/60/600, invoiceDownload 8/16/64. The `global` group contains `-1`.
+- Tokens generated on TEST now carry `exp-YYYYMMDD` (129 characters, 90 days by default).
+- macOS `getpass(3)` truncates at 128 characters (`_PASSWORD_LEN`), so the
+  `security add-generic-password -w` prompt silently stores a cut token. KSeF then answers 450
+  "Nieprawidłowy token". Store tokens with `security -i` instead.
+  Source: https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/getpass.3.html
+- `rustls-webpki` 0.103.17 has no `Cert::subject_public_key_info()` (it is only on `main`). The
+  released API `anchor_from_trusted_cert` + `spki_for_anchor` gives the full SPKI DER.
+- jiff 1.x renamed `Zoned` to `ZonedDateTime`.

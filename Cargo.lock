@@ -892,7 +892,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "jiff",
  "ksef-core",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -908,6 +911,7 @@ dependencies = [
  "jiff",
  "reqwest",
  "roxmltree",
+ "rustls-pki-types",
  "rustls-webpki",
  "security-framework",
  "serde",
