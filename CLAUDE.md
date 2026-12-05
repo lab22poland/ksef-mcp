@@ -78,7 +78,7 @@ Key points:
 ## Work plan
 1. ~~Research and design~~ – done 2026-12-05 (`docs/design.md`, `docs/adr/`, `docs/research.md`,
    `docs/dependencies.md`).
-2. Workspace skeleton, `deny.toml`, CI on **macOS runners** (GitHub Actions: fmt, clippy `-D warnings`,
+2. ~~Workspace skeleton, `deny.toml`, CI~~ – done 2026-12-05. Original scope: CI on **macOS runners** (GitHub Actions: fmt, clippy `-D warnings`,
    test, deny, audit) with action versions pinned to commit SHAs. Move each crate in
    `docs/dependencies.md` from `proposed` to `added` with the measured `cargo tree` size.
 3. `ksef-core` auth against the **TEST** environment first (`https://api-test.ksef.mf.gov.pl/v2`). The user

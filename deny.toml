@@ -1,0 +1,56 @@
+# cargo-deny configuration. Run `cargo deny check` before each commit that touches dependencies,
+# and in CI. Decisions behind the bans: docs/dependencies.md and docs/adr/.
+
+[graph]
+# v1 is macOS only (ADR-0007).
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+all-features = false
+
+[advisories]
+db-urls = ["https://github.com/rustsec/advisory-db"]
+yanked = "deny"
+unmaintained = "all"
+# Every ignore needs a reason and a link, and a review date.
+ignore = []
+
+[licenses]
+# Must be compatible with distributing the binaries under MIT.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "ISC",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace path dependencies (all crates are publish = false).
+allow-wildcard-paths = true
+highlight = "all"
+deny = [
+    # Unmaintained (RUSTSEC-2026-0543); use jiff.
+    { crate = "chrono" },
+    # Many advisories in 2026; exports use TarGz (ADR-0003).
+    { crate = "zip" },
+    # TLS is rustls with the OS trust store only (ADR-0006).
+    { crate = "openssl" },
+    { crate = "openssl-sys" },
+    { crate = "native-tls" },
+    # HTTP/1.1 only (design §2.4).
+    { crate = "h2" },
+    # Telegram integrations are never acceptable in this project.
+    { crate = "teloxide" },
+    { crate = "frankenstein" },
+    { crate = "grammers-client" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

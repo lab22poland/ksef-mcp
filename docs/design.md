@@ -289,7 +289,7 @@ ksef config check                     # validates config and token source (reads
 | `tokio` | =1.54.1 | core, bins | async runtime (needed by reqwest and rmcp); features `rt`, `macros`, `time`, `fs`, `io-std` |
 | `reqwest` | =0.13.5 | core | HTTP; `default-features=false`, `rustls`, `json` |
 | `aws-lc-rs` | =1.19.0 | core | RSA-OAEP, AES-CBC, SHA-256, RNG (already pulled in by rustls) |
-| `rustls-webpki` | match the lockfile | core | extract SPKI from the MF X.509 cert (already pulled in by rustls) |
+| `rustls-webpki` | =0.103.17 | core | extract SPKI from the MF X.509 cert (already pulled in by rustls) |
 | `serde`, `serde_json` | =1.0.229, =1.0.154 | all | JSON |
 | `base64` | =0.23.1 | core | API binary fields (already pulled in by reqwest) |
 | `jiff` | =1.1.0 | core | dates/time zones (`chrono` is unmaintained: RUSTSEC-2026-0543; rmcp already uses jiff) |
