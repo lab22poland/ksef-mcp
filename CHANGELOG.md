@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Rust toolchain 1.100.1 (was 1.99.1); the minimum supported Rust version is now 1.100 (issue #3).
+
 ## [0.2.0] - 2026-12-06
 
 Authentication with a KSeF certificate, for when KSeF tokens stop working: under the regulation
