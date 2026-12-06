@@ -17,7 +17,8 @@ in force they may be used only until 2026-12-31.
   (issue #1, ADR-0017). A profile's `[xades]` table points to the `.crt` and the
   password-protected `.key` from Aplikacja Podatnika, used as issued; the key password comes from
   the Keychain or a command. EC P-256 and RSA ≥ 2048 keys work. Verified on the TEST environment
-  and on prod with a real KSeF certificate.
+  and on prod with a real KSeF certificate. The README explains the permissions a certificate
+  carries and the read-only options.
 - `ksef config check` decrypts the certificate key and shows the certificate subject, issuer,
   validity and SHA-256 fingerprint. It warns when the key file is readable by others.
 - `ksef auth check` shows the certificate expiry and warns 30 days before it. A certificate outside

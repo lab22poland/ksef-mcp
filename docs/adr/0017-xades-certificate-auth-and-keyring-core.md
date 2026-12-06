@@ -66,8 +66,9 @@
   with status 460 until 01:00/02:00 Polish time. The client checks the validity period locally first.
 - A certificate carries no permissions of its own. KSeF applies those of its subject, so the
   certificate of the owner gets the `Owner` role, which is broader than a token with only „przeglądanie
-  faktur”. The README explains this and the least-privilege option (a separate person with only
-  `InvoiceRead` requests the certificate).
+  faktur”. The README explains this and the least-privilege options: another entity granted only
+  `InvoiceRead` (it logs in to the owner's context with its own certificate, ksef-api#687) or
+  another real person who uses the tool.
 - Not supported: qualified signatures on smart cards or HSMs (PKCS#11), Keychain identities with
   non-extractable keys, unencrypted key files.
 

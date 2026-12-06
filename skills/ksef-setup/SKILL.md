@@ -74,7 +74,8 @@ wants less history.
 **Alternative: a KSeF certificate** (since 0.2.0; needed once tokens stop working, see
 the README section „Use a KSeF certificate instead of a token”). The same rule applies to the
 key password and the `.key` file: you never read, print or store them.
-1. **User:** in Aplikacja Podatnika (signed in with a qualified signature or seal) request a
+1. **User:** in Aplikacja Podatnika (signed in through login.gov.pl or with a qualified signature
+   or seal) request a
    certificate for „Uwierzytelnienie w systemie KSeF”, save the `.key` and the `.crt` in a
    private directory and run `chmod 600` on the `.key`.
 2. **User, in their own terminal:** `security add-generic-password -s ksef -a PROFILE-key -w`

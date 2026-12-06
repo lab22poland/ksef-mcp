@@ -29,8 +29,10 @@ z wiersza poleceń (`ksef`) albo przez agenta AI zgodnego z MCP (`ksef-mcp`, np.
 - **Certyfikat KSeF zamiast tokenu** (od wersji 0.2.0): pliki `.crt` i `.key`
   z Aplikacji Podatnika zostają na dysku bez zmian, a hasło do klucza trzymasz w pęku kluczy macOS albo
   w menedżerze haseł. Certyfikat działa z uprawnieniami swojego właściciela (dla właściciela firmy –
-  pełnymi), więc do samego odczytu lepszy jest certyfikat osoby, która ma tylko „przeglądanie faktur” –
-  patrz [Use a KSeF certificate](#use-a-ksef-certificate-instead-of-a-token).
+  pełnymi). Do samego odczytu nadaj „przeglądanie faktur” innemu podmiotowi (np. biuru rachunkowemu
+  albo swojej drugiej firmie), który weźmie certyfikat na swój NIP, albo innej prawdziwej osobie,
+  która sama używa narzędzia. Certyfikatu wydanego na osobę nie wolno udostępniać – patrz
+  [Use a KSeF certificate](#use-a-ksef-certificate-instead-of-a-token).
 - **Ograniczenia:** tylko macOS, brak PDF (pobierz go z Aplikacji Podatnika). Według obowiązującego
   rozporządzenia tokeny działają do **31.12.2026**; projekt nowelizacji przedłuża dotychczasowe
   tokeny do 30.11.2027, ale na dzień 6.12.2026 nie został ogłoszony. Po tym terminie zostaje
@@ -191,8 +193,9 @@ certificate (XAdES) as an alternative to a token ([ADR-0017](docs/adr/0017-xades
 Once tokens stop working ([deadline](#token-authentication-deadline)), this is the way to keep using
 the tool.
 
-1. Log in to Aplikacja Podatnika KSeF (<https://ap.ksef.mf.gov.pl>) with a qualified signature or
-   seal. A token login cannot request certificates (§ 13 ust. 2 of the regulation).
+1. Log in to Aplikacja Podatnika KSeF (<https://ap.ksef.mf.gov.pl>) through login.gov.pl (Profil
+   Zaufany, mObywatel, online banking, e-dowód) or with a qualified signature or seal. A token
+   login cannot request certificates (§ 13 ust. 2 of the regulation).
 2. In the certificates section, request a certificate for „Uwierzytelnienie w systemie KSeF”. Pick a
    password for the private key; it cannot be reset.
 3. Save the private key (`.key`, password-protected) and, once issued, download the certificate
@@ -227,9 +230,21 @@ the tool.
 **Permissions.** A certificate carries no permissions of its own: KSeF applies those of the person
 or company it was issued to. The owner's certificate therefore acts with all invoice and
 administrative permissions, which is more than a token with only „przeglądanie faktur”. `ksef-mcp`
-never calls a write endpoint either way. For least privilege, give a separate person only the
-„przeglądanie faktur” permission in your company's context and use a certificate issued to that
-person. From 2027-01-01 a certificate can also be limited to one context (API 2.11.0).
+never calls a write endpoint either way. Read-only options:
+
+- **Another entity** (for example your accounting office or another company of yours): in
+  „Uprawnienia” grant it only „przeglądanie faktur” as „Podmiotowi do wystawiania i przeglądania
+  faktur”, without the right to pass it on. That entity requests a KSeF certificate for its own
+  NIP. In the profile, `nip` stays your company's NIP; KSeF logs the other entity in to your
+  context with only that permission.
+- **Another real person** who uses the tool themselves (for example your accountant): grant them
+  only „przeglądanie faktur”; they request a certificate for themselves. MF says a certificate
+  issued to a person must not be shared with others, and permissions can only go to real people
+  identified by PESEL or NIP.
+- **A token** with only „przeglądanie faktur”, while tokens still work.
+
+Limiting a certificate to one context (API 2.11.0, from 2027-01-01) narrows the context, not the
+permissions.
 
 Supported keys: EC P-256 (what Aplikacja Podatnika generates) and RSA of at least 2048 bits, in
 password-protected PKCS#8 files. Qualified signatures on smart cards or HSMs are not supported.
