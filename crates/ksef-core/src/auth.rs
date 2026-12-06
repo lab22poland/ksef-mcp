@@ -46,6 +46,16 @@ pub enum AuthError {
     /// Key selection or encryption failed.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
+    /// The certificate is outside its validity period (checked locally, before contacting KSeF).
+    #[error(
+        "the KSeF certificate is valid from {not_before} to {not_after} (UTC); now is outside that period"
+    )]
+    CertificateNotValidNow {
+        /// Start of validity.
+        not_before: jiff::Timestamp,
+        /// End of validity.
+        not_after: jiff::Timestamp,
+    },
     /// Signing the XAdES request failed.
     #[error(transparent)]
     Xades(#[from] XadesError),
@@ -366,9 +376,7 @@ pub async fn authenticate_xades(
     options: AuthOptions,
 ) -> Result<Session, AuthError> {
     let now = jiff::Timestamp::now();
-    if now >= credential.not_after() {
-        tracing::warn!(not_after = %credential.not_after(), "the certificate has expired");
-    }
+    check_validity(credential, now)?;
     let challenge: Challenge = api
         .post::<(), _>(Endpoint::AuthChallenge, None, None)
         .await?;
@@ -386,6 +394,19 @@ pub async fn authenticate_xades(
     )?;
     let init: InitResponse = api.post_xml(Endpoint::AuthXadesSignature, &xml).await?;
     finish(api, init, challenge, bound_ip.is_some()).await
+}
+
+/// KSeF rejects a certificate outside its validity with status 460 („Nieważny certyfikat”).
+/// Aplikacja Podatnika sets `notBefore` to 00:00 UTC of the chosen day, i.e. 01:00 or 02:00 in
+/// Poland, so a certificate requested "from today" fails for the first hour or two.
+fn check_validity(credential: &XadesCredential, now: jiff::Timestamp) -> Result<(), AuthError> {
+    if now < credential.not_before() || now >= credential.not_after() {
+        return Err(AuthError::CertificateNotValidNow {
+            not_before: credential.not_before(),
+            not_after: credential.not_after(),
+        });
+    }
+    Ok(())
 }
 
 /// The IPv4 address to bind the access token to, if any (ADR-0008).
@@ -772,6 +793,27 @@ mod tests {
         let doc = roxmltree::Document::parse(xml.split_once('\n').expect("declaration").1)
             .expect("well-formed XML");
         assert_eq!(doc.root_element().tag_name().name(), "AuthTokenRequest");
+    }
+
+    #[test]
+    fn certificate_validity_is_checked_locally() {
+        let credential = XadesCredential::from_pem(
+            include_bytes!("../testdata/xades/ec.crt"),
+            std::path::Path::new("ec.crt"),
+            include_bytes!("../testdata/xades/ec.key"),
+            std::path::Path::new("ec.key"),
+            &SecretString::new("test-password-123".into()),
+        )
+        .expect("test credential");
+        let second = jiff::SignedDuration::from_secs(1);
+        assert!(check_validity(&credential, credential.not_before()).is_ok());
+        for at in [credential.not_before() - second, credential.not_after()] {
+            let err = check_validity(&credential, at).expect_err("outside validity");
+            assert!(
+                matches!(err, AuthError::CertificateNotValidNow { .. }),
+                "{err}"
+            );
+        }
     }
 
     fn too_many_requests(retry_after: &str) -> MockResponse {

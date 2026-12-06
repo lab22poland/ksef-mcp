@@ -59,7 +59,11 @@
 - Verified on the TEST environment on 2026-12-05 with self-signed seal certificates
   (`organizationIdentifier = VATPL-<NIP>`), EC P-256 and RSA 2048: authentication, refresh, IP
   binding and a sync all work. KSeF accepts the RFC 4514 issuer name with the unregistered
-  attribute written as `2.5.4.97=#…`.
+  attribute written as `2.5.4.97=#…`. On 2026-12-06 `ksef auth check` also passed on **prod** with a
+  real KSeF certificate from Aplikacja Podatnika (issuer `CN=CCK KSeF`, EC P-256, encrypted
+  `.key` used as saved); KSeF reports the method as „Certyfikat KSeF”.
+- Aplikacja Podatnika makes a certificate valid from 00:00 UTC of the chosen day, so KSeF refuses it
+  with status 460 until 01:00/02:00 Polish time. The client checks the validity period locally first.
 - A certificate carries no permissions of its own. KSeF applies those of its subject, so the
   certificate of the owner gets the `Owner` role, which is broader than a token with only „przeglądanie
   faktur”. The README explains this and the least-privilege option (a separate person with only

@@ -221,7 +221,8 @@ the tool.
    ```
 
 6. Run `ksef config check` (decrypts the key and shows the certificate subject, validity and SHA-256
-   fingerprint), then `ksef auth check`.
+   fingerprint), then `ksef auth check`. A certificate requested "valid from today" starts at
+   00:00 UTC, i.e. 01:00 (winter) or 02:00 (summer) in Poland; until then KSeF refuses it.
 
 **Permissions.** A certificate carries no permissions of its own: KSeF applies those of the person
 or company it was issued to. The owner's certificate therefore acts with all invoice and

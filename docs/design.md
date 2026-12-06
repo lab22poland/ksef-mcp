@@ -88,6 +88,9 @@ Consequences:
   decryption uses `pkcs8`, certificate fields come from `x509-cert`, signing from `aws-lc-rs`.
 - Verified on TEST on 2026-12-05 with self-signed seal certificates (EC P-256, RSA 2048): KSeF reports
   the method as „Pieczęć kwalifikowana”. Refresh, IP binding and a sync work.
+- Verified on prod on 2026-12-06 with a real KSeF certificate (issuer `CN=CCK KSeF`, EC P-256):
+  „Certyfikat KSeF”. Its `notBefore` was 00:00 UTC of the requested day; before that KSeF answered
+  460 „Nieważny certyfikat”, so the validity period is now checked locally.
 
 ### 1.5 Reads
 - `POST /invoices/query/metadata`: `subjectType` ∈ `Subject1` (seller), `Subject2` (buyer), `Subject3`,

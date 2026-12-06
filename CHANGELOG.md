@@ -21,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Verified on the TEST environment.
 - `ksef config check` decrypts the certificate key and shows the certificate subject, issuer,
   validity and SHA-256 fingerprint. It warns when the key file is readable by others.
-- `ksef auth check` shows the certificate expiry and warns 30 days before it.
+- `ksef auth check` shows the certificate expiry and warns 30 days before it. A certificate outside
+  its validity is refused locally with its dates, before contacting KSeF (Aplikacja Podatnika
+  makes certificates valid from 00:00 UTC, i.e. 01:00 or 02:00 in Poland).
 
 ### Changed
 - The README install section clones from https://github.com/lab22poland/ksef-mcp.
