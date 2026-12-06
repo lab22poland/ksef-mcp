@@ -5,7 +5,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use zeroize::Zeroizing;
@@ -209,6 +209,12 @@ pub struct ApiClient {
     limiter: RateLimiter,
 }
 
+/// A request body.
+enum Body<'a, B: ?Sized> {
+    Json(&'a B),
+    Xml(&'a str),
+}
+
 /// Status, `Retry-After` seconds and body of one response.
 struct RawResponse {
     status: reqwest::StatusCode,
@@ -284,6 +290,20 @@ impl ApiClient {
         self.call::<(), R>(endpoint, params, None, bearer).await
     }
 
+    /// Calls a `POST` endpoint with an XML body (`application/xml`) and decodes the JSON response.
+    /// Used only for the XAdES-signed authentication request.
+    ///
+    /// # Errors
+    /// Any [`ApiError`].
+    pub async fn post_xml<R: DeserializeOwned>(
+        &self,
+        endpoint: Endpoint,
+        xml: &str,
+    ) -> Result<R, ApiError> {
+        self.call::<(), R>(endpoint, &[], Some(Body::Xml(xml)), None)
+            .await
+    }
+
     /// Calls a `POST` endpoint with an optional JSON body and decodes the JSON response.
     ///
     /// # Errors
@@ -294,14 +314,14 @@ impl ApiClient {
         body: Option<&B>,
         bearer: Option<&SecretString>,
     ) -> Result<R, ApiError> {
-        self.call(endpoint, &[], body, bearer).await
+        self.call(endpoint, &[], body.map(Body::Json), bearer).await
     }
 
     async fn call<B: Serialize + ?Sized, R: DeserializeOwned>(
         &self,
         endpoint: Endpoint,
         params: &[&str],
-        body: Option<&B>,
+        body: Option<Body<'_, B>>,
         bearer: Option<&SecretString>,
     ) -> Result<R, ApiError> {
         let name = endpoint.path_template();
@@ -309,7 +329,9 @@ impl ApiClient {
         let mut retried = false;
         let resp = loop {
             self.limiter.acquire(endpoint).await?;
-            let resp = self.send_once(endpoint, &url, body, bearer).await?;
+            let resp = self
+                .send_once(endpoint, &url, body.as_ref(), bearer)
+                .await?;
             if resp.status.as_u16() != 429 {
                 break resp;
             }
@@ -349,7 +371,7 @@ impl ApiClient {
         &self,
         endpoint: Endpoint,
         url: &str,
-        body: Option<&B>,
+        body: Option<&Body<'_, B>>,
         bearer: Option<&SecretString>,
     ) -> Result<RawResponse, ApiError> {
         let name = endpoint.path_template();
@@ -357,8 +379,14 @@ impl ApiClient {
             Method::Get => self.http.get(url),
             Method::Post => self.http.post(url),
         };
-        if let Some(b) = body {
-            req = req.json(b);
+        match body {
+            Some(Body::Json(b)) => req = req.json(b),
+            Some(Body::Xml(xml)) => {
+                req = req
+                    .header(CONTENT_TYPE, HeaderValue::from_static("application/xml"))
+                    .body((*xml).to_owned());
+            }
+            None => {}
         }
         if let Some(token) = bearer {
             let value = token.expose(|t| {

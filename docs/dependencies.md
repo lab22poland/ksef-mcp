@@ -15,7 +15,8 @@ Vetted from crates.io, OSV/RustSec and the upstream repositories on 2026-12-05. 
 dependency pulls in on macOS (normal edges, `cargo tree -p <crate>`, shared crates counted for each).
 Downloads are all-time / last 90 days.
 
-Whole workspace on 2026-12-05: **172 unique third-party crates** (macOS, normal + build edges).
+Whole workspace on 2026-12-05: **202 unique third-party crates** (macOS, normal + build edges;
+172 before certificate authentication, ADR-0017).
 Known duplicates: `syn` 2 and 3 (proc-macro ecosystem transition, build time only).
 
 | Crate | Version (exact pin) | Purpose | Maintainer | Vetted on | Status | Tree | Notes |
@@ -35,7 +36,11 @@ Known duplicates: `syn` 2 and 3 (proc-macro ecosystem transition, build time onl
 | thiserror | =2.0.21 | errors | dtolnay | 2026-12-05 | added | 5 | MIT/Apache-2.0 |
 | zeroize | =1.9.2 | secret wiping | RustCrypto | 2026-12-05 | added | 0 | Transitive via aws-lc-rs. MIT/Apache-2.0 |
 | tracing | =0.1.44 | logging | tokio-rs | 2026-12-05 | added | 8 | Transitive via rmcp. MIT |
-| security-framework | =3.7.0 | macOS Keychain | kornelski | 2026-12-05 | added | 5 | macOS only. Transitive via rustls-platform-verifier. Only 2017/2021 advisories (fixed in 0.1.12). MIT/Apache-2.0 |
+| security-framework | 3.7.0 (transitive since ADR-0017) | macOS Keychain | kornelski | 2026-12-05 | transitive | 5 | Was a direct dependency until ADR-0017; now used through `apple-native-keyring-store` and rustls-platform-verifier. Only 2017/2021 advisories (fixed in 0.1.12). MIT/Apache-2.0 |
+| keyring-core | =1.1.0 | secret store API (token, key password) | open-source-cooperative (brotskydotcom) | 2026-12-05 | added | 1 | ADR-0017. 10.8M/8.6M dl, released 2026-11-20. No RustSec or GitHub advisories. Default features only (`log`); `sample` not enabled. One main maintainer: the use is wrapped in `token::read_secret`. Error variants that carry secret bytes are mapped without them. MIT/Apache-2.0 |
+| apple-native-keyring-store | =1.0.3 (feature `keychain`) | macOS Keychain store for keyring-core | open-source-cooperative (brotskydotcom) | 2026-12-05 | added | 8 | ADR-0017. macOS only. 5.7M/4.4M dl, released 2026-11-22. No advisories. Uses security-framework 3.7 (already in the tree) and reads the same generic passwords as before (login keychain, service + account). `protected` (needs a provisioning profile) not enabled. MIT/Apache-2.0 |
+| pkcs8 | =0.11.0 (features `std`, `pem`, `encryption`) | decrypt the `.key` from Aplikacja Podatnika | RustCrypto (tarcieri, newpavlov) | 2026-12-05 | added | 41 | ADR-0017. 553M/159M dl, released 2026-04-27. No advisories for pkcs8, pkcs5, der, spki, aes, cbc, pbkdf2, hmac, sha2, scrypt (advisory-db 2026-12-05). `encryption` pulls pkcs5 with PBES2 (PBKDF2, scrypt, AES-CBC/GCM). The decrypted document is zeroised on drop. `der` 0.8.3 cannot stream-decode the PBES2 parameters straight from PEM, so we decode the PEM armour first and the DER second. Apache-2.0/MIT |
+| x509-cert | =0.3.1 (features `std`, `pem`) | certificate fields for XAdES `SigningCertificate` | RustCrypto | 2026-12-05 | added | 12 | ADR-0017. 72M/35M dl, released 2026-11-20. No advisories. `Name` displays RFC 4514 (accepted by KSeF TEST). Shares der/spki with pkcs8. Apache-2.0/MIT |
 | clap | =4.6.10 | CLI | clap-rs | 2026-12-05 | added | 16 | No advisories. MIT/Apache-2.0 |
 | anyhow | =1.0.105 | top-level errors | dtolnay | 2026-12-05 | added | 0 | MIT/Apache-2.0 |
 | tracing-subscriber | =0.3.23 | stderr logs | tokio-rs | 2026-12-05 | added | 6 | RUSTSEC-2025-0055 fixed in 0.3.20. Features `fmt`, `std` only. MIT |
@@ -48,8 +53,11 @@ Known duplicates: `syn` 2 and 3 (proc-macro ecosystem transition, build time onl
 |---|---|
 | zip | 15+ advisories in Sep–Oct 2026 (path traversal, AES HMAC bypass, parser differential). Export supports TarGz instead |
 | chrono | RUSTSEC-2026-0543, unmaintained |
-| rsa, aes, cbc, sha2, x509-cert | duplicate what aws-lc-rs + rustls-webpki already provide |
-| keyring 4 | split into keyring-core + per-platform store crates. Direct security-framework is smaller (v1 is macOS only, ADR-0007) |
+| rsa, p256 | signing stays in aws-lc-rs (ADR-0017). aes, cbc, sha2 come in only through `pkcs8` decryption |
+| keyring 4 (top-level crate) | its default features pull zbus and Windows stores; ADR-0017 uses `keyring-core` + `apple-native-keyring-store` directly, as upstream recommends |
+| bergshamra, xml-sec, xades, xades-epes | XML-DSig/XAdES in Rust: all under a year old, one maintainer each, own XML parser and a second crypto stack (ADR-0017) |
+| xmlsec (libxmlsec1 bindings), samael | C libraries (libxml2, xmlsec1, OpenSSL) |
+| x509-parser | 22 extra crates (nom, time, num-bigint) for what x509-cert does |
 | secret-service | zbus/D-Bus transitive tree. Linux support is postponed (ADR-0007); `secret-tool` is the preferred option when it returns |
 | rusqlite | not needed at expected volume (JSON store) and bundles C SQLite (RUSTSEC-2026-0459 in libsqlite3-sys < 0.39) |
 | dirs, directories, etcetera | replaced by a few lines of `std::env` |

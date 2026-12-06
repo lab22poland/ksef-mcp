@@ -1,5 +1,5 @@
 //! Configuration file: `$XDG_CONFIG_HOME/ksef-mcp/config.toml`, default `~/.config/ksef-mcp/config.toml`.
-//! See design §2.2 and ADR-0007.
+//! See design §2.2, ADR-0007 and ADR-0017.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -9,8 +9,9 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::Environment;
+use crate::xades::SubjectIdentifier;
 
-/// Default Keychain service name for KSeF tokens.
+/// Default Keychain service name for KSeF tokens and certificate key passwords.
 pub const DEFAULT_KEYCHAIN_SERVICE: &str = "ksef";
 
 /// Errors while locating, reading or validating the configuration.
@@ -126,7 +127,8 @@ impl Role {
     }
 }
 
-/// Where the KSeF token comes from (ADR-0007). There is no env-var or plain-file source.
+/// Where a secret comes from: the KSeF token (ADR-0007) or the password of a certificate key
+/// (ADR-0017). There is no env-var or plain-file source.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenSource {
@@ -139,7 +141,7 @@ pub enum TokenSource {
         #[serde(default)]
         account: Option<String>,
     },
-    /// A command (argv, no shell) that prints the token on stdout.
+    /// A command (argv, no shell) that prints the secret on stdout.
     Command(Vec<String>),
 }
 
@@ -163,9 +165,45 @@ struct RawProfile {
     #[serde(default)]
     sync_start: Option<String>,
     #[serde(default)]
-    token_source: TokenSource,
+    token_source: Option<TokenSource>,
+    #[serde(default)]
+    xades: Option<RawXades>,
     #[serde(default)]
     bind_ip: bool,
+}
+
+/// `[profiles.<name>.xades]` as written in the file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawXades {
+    certificate: PathBuf,
+    private_key: PathBuf,
+    #[serde(default)]
+    key_password_source: Option<TokenSource>,
+    #[serde(default)]
+    subject_identifier: SubjectIdentifier,
+}
+
+/// Authentication with a KSeF certificate and an XAdES signature (ADR-0017).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XadesConfig {
+    /// PEM certificate (`.crt` from Aplikacja Podatnika), absolute path.
+    pub certificate: PathBuf,
+    /// Password-protected PKCS#8 key (`.key` from Aplikacja Podatnika), absolute path.
+    pub private_key: PathBuf,
+    /// Source of the key password. Keychain default: service `ksef`, account `<profile>-key`.
+    pub key_password_source: TokenSource,
+    /// How KSeF identifies the certificate subject.
+    pub subject_identifier: SubjectIdentifier,
+}
+
+/// How a profile authenticates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Credentials {
+    /// KSeF token (ADR-0008), the default.
+    Token(TokenSource),
+    /// KSeF certificate with an XAdES signature (ADR-0017).
+    Xades(XadesConfig),
 }
 
 #[derive(Debug, Deserialize)]
@@ -190,8 +228,8 @@ pub struct Profile {
     pub roles: Vec<Role>,
     /// First `PermanentStorage` date for the initial backfill.
     pub sync_start: jiff::civil::Date,
-    /// Token source, with Keychain defaults filled in.
-    pub token_source: TokenSource,
+    /// How the profile authenticates, with Keychain defaults filled in.
+    pub credentials: Credentials,
     /// Bind the access token to the current public IPv4 (ADR-0008).
     pub bind_ip: bool,
 }
@@ -336,19 +374,29 @@ fn finish_profile(name: String, p: RawProfile) -> Result<Profile, ConfigError> {
             ))
         })?,
     };
-    let token_source = match p.token_source {
-        TokenSource::Keychain { service, account } => TokenSource::Keychain {
-            service: Some(service.unwrap_or_else(|| DEFAULT_KEYCHAIN_SERVICE.to_owned())),
-            account: Some(account.unwrap_or_else(|| name.clone())),
-        },
-        TokenSource::Command(argv) => {
-            if argv.first().is_none_or(|p| p.is_empty()) {
-                return Err(ConfigError::Invalid(format!(
-                    "profile {name:?}: token_source.command needs at least a program"
-                )));
-            }
-            TokenSource::Command(argv)
+    let credentials = match (p.token_source, p.xades) {
+        (Some(_), Some(_)) => {
+            return Err(ConfigError::Invalid(format!(
+                "profile {name:?}: use either token_source or [xades], not both"
+            )));
         }
+        (source, None) => Credentials::Token(finish_source(
+            &name,
+            "token_source",
+            source.unwrap_or_default(),
+            &name,
+        )?),
+        (None, Some(x)) => Credentials::Xades(XadesConfig {
+            certificate: absolute_path(&name, "xades.certificate", &x.certificate)?,
+            private_key: absolute_path(&name, "xades.private_key", &x.private_key)?,
+            key_password_source: finish_source(
+                &name,
+                "xades.key_password_source",
+                x.key_password_source.unwrap_or_default(),
+                &format!("{name}-key"),
+            )?,
+            subject_identifier: x.subject_identifier,
+        }),
     };
     Ok(Profile {
         name,
@@ -356,9 +404,54 @@ fn finish_profile(name: String, p: RawProfile) -> Result<Profile, ConfigError> {
         environment: p.environment,
         roles,
         sync_start,
-        token_source,
+        credentials,
         bind_ip: p.bind_ip,
     })
+}
+
+/// Fills in Keychain defaults and checks a command source has a program.
+fn finish_source(
+    name: &str,
+    field: &str,
+    source: TokenSource,
+    default_account: &str,
+) -> Result<TokenSource, ConfigError> {
+    match source {
+        TokenSource::Keychain { service, account } => Ok(TokenSource::Keychain {
+            service: Some(service.unwrap_or_else(|| DEFAULT_KEYCHAIN_SERVICE.to_owned())),
+            account: Some(account.unwrap_or_else(|| default_account.to_owned())),
+        }),
+        TokenSource::Command(argv) => {
+            if argv.first().is_none_or(|p| p.is_empty()) {
+                return Err(ConfigError::Invalid(format!(
+                    "profile {name:?}: {field}.command needs at least a program"
+                )));
+            }
+            Ok(TokenSource::Command(argv))
+        }
+    }
+}
+
+/// Expands a leading `~/` with `HOME` and requires an absolute path.
+fn absolute_path(name: &str, field: &str, path: &Path) -> Result<PathBuf, ConfigError> {
+    let expanded = match path.strip_prefix("~") {
+        Ok(rest) => match std::env::var_os("HOME").map(PathBuf::from) {
+            Some(home) if home.is_absolute() => home.join(rest),
+            _ => {
+                return Err(ConfigError::Invalid(format!(
+                    "profile {name:?}: {field} starts with ~ but HOME is not set"
+                )));
+            }
+        },
+        Err(_) => path.to_owned(),
+    };
+    if expanded.is_absolute() {
+        Ok(expanded)
+    } else {
+        Err(ConfigError::Invalid(format!(
+            "profile {name:?}: {field} must be an absolute path (or start with ~/)"
+        )))
+    }
 }
 
 #[cfg(test)]
@@ -394,11 +487,11 @@ mod tests {
         assert_eq!(p.sync_start, DEFAULT_SYNC_START);
         assert!(!p.bind_ip);
         assert_eq!(
-            p.token_source,
-            TokenSource::Keychain {
+            p.credentials,
+            Credentials::Token(TokenSource::Keychain {
                 service: Some("ksef".into()),
                 account: Some("lab22".into())
-            }
+            })
         );
     }
 
@@ -420,7 +513,86 @@ mod tests {
         assert_eq!(p.roles, vec![Role::Seller, Role::Buyer]);
         assert_eq!(p.sync_start, jiff::civil::date(2026, 3, 1));
         assert!(p.bind_ip);
-        assert!(matches!(&p.token_source, TokenSource::Command(a) if a.len() == 3));
+        assert!(
+            matches!(&p.credentials, Credentials::Token(TokenSource::Command(a)) if a.len() == 3)
+        );
+    }
+
+    #[test]
+    fn xades_profile() {
+        let c = parse(
+            r#"
+            [profiles.cert]
+            nip = "6772381519"
+            environment = "test"
+            [profiles.cert.xades]
+            certificate = "/Users/me/ksef/cert.crt"
+            private_key = "~/ksef/cert.key"
+            "#,
+        )
+        .expect("valid config");
+        let p = c.profile(Some("cert")).expect("profile");
+        let Credentials::Xades(x) = &p.credentials else {
+            panic!("xades profile: {:?}", p.credentials);
+        };
+        assert_eq!(x.certificate, Path::new("/Users/me/ksef/cert.crt"));
+        assert!(x.private_key.is_absolute() && x.private_key.ends_with("ksef/cert.key"));
+        assert_eq!(x.subject_identifier, SubjectIdentifier::CertificateSubject);
+        assert_eq!(
+            x.key_password_source,
+            TokenSource::Keychain {
+                service: Some("ksef".into()),
+                account: Some("cert-key".into())
+            }
+        );
+
+        let c = parse(
+            r#"
+            [profiles.cert]
+            nip = "6772381519"
+            environment = "test"
+            xades = { certificate = "/a.crt", private_key = "/a.key", subject_identifier = "certificate_fingerprint", key_password_source = { command = ["pass", "show", "ksef/key"] } }
+            "#,
+        )
+        .expect("valid config");
+        let Credentials::Xades(x) = &c.profile(Some("cert")).expect("profile").credentials else {
+            panic!("xades profile");
+        };
+        assert_eq!(
+            x.subject_identifier,
+            SubjectIdentifier::CertificateFingerprint
+        );
+        assert!(matches!(&x.key_password_source, TokenSource::Command(a) if a.len() == 3));
+    }
+
+    #[test]
+    fn rejects_bad_xades_profiles() {
+        let base = "[profiles.x]\nnip = \"6772381519\"\nenvironment = \"prod\"\n";
+        let xades = "xades = { certificate = \"/a.crt\", private_key = \"/a.key\" }\n";
+        assert!(parse(&format!("{base}{xades}")).is_ok());
+        assert!(
+            parse(&format!(
+                "{base}{xades}token_source = {{ command = [\"x\"] }}\n"
+            ))
+            .is_err(),
+            "token_source and xades together"
+        );
+        assert!(parse(&format!("{base}{}", xades.replace("/a.crt", "a.crt"))).is_err());
+        assert!(parse(&format!("{base}xades = {{ certificate = \"/a.crt\" }}\n")).is_err());
+        assert!(
+            parse(&format!(
+                "{base}{}",
+                xades.replace(" }", ", key_password_source = { command = [] } }")
+            ))
+            .is_err()
+        );
+        assert!(
+            parse(&format!(
+                "{base}{}",
+                xades.replace(" }", ", subject_identifier = \"nip\" }")
+            ))
+            .is_err()
+        );
     }
 
     #[test]

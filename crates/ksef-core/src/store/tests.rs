@@ -2,7 +2,7 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use super::*;
 use crate::paths::TempDir;
-use crate::{Nip, TokenSource};
+use crate::{Credentials, Nip, TokenSource};
 
 pub(crate) const KSEF_A: &str = "5265877635-20261101-0100001AF629-AF";
 pub(crate) const KSEF_B: &str = "5265877635-20261102-0100001AF630-B0";
@@ -14,7 +14,7 @@ pub(crate) fn test_profile(environment: Environment) -> Profile {
         environment,
         roles: Role::ALL.to_vec(),
         sync_start: crate::config::DEFAULT_SYNC_START,
-        token_source: TokenSource::default(),
+        credentials: Credentials::Token(TokenSource::default()),
         bind_ip: false,
     }
 }

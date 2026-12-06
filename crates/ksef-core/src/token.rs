@@ -1,24 +1,25 @@
-//! Reading the KSeF token from its configured source (ADR-0007), and best-effort hints from the
-//! non-secret parts of the token (ADR-0008).
+//! Reading secrets (the KSeF token, or the password of a certificate key) from their configured
+//! source (ADR-0007, ADR-0017), and best-effort hints from the non-secret parts of the token
+//! (ADR-0008).
 //!
-//! Error messages never contain the token or the source's output.
+//! Error messages never contain the secret or the source's output.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
 
 use zeroize::Zeroizing;
 
-use crate::config::{Profile, TokenSource};
+use crate::config::{Credentials, Profile, TokenSource};
 use crate::secret::SecretString;
 
 /// macOS `getpass(3)` keeps at most this many characters (`_PASSWORD_LEN`) and drops the rest
 /// silently, so a token typed into a `security … -w` prompt can be stored cut short.
 pub const GETPASS_LIMIT: usize = 128;
 
-/// Maximum accepted token length in bytes.
+/// Maximum accepted secret length in bytes.
 pub const MAX_TOKEN_LEN: usize = 1024;
 
-/// Errors while reading the token. They never include the token value.
+/// Errors while reading a secret. They never include the secret value.
 #[derive(Debug, thiserror::Error)]
 pub enum TokenError {
     /// The Keychain item does not exist.
@@ -38,65 +39,95 @@ pub enum TokenError {
         service: String,
         /// Account name.
         account: String,
-        /// Error text from the Security framework.
+        /// Error text from the credential store.
         message: String,
     },
     /// Keychain sources exist only on macOS.
-    #[error("Keychain token sources are supported on macOS only")]
+    #[error("Keychain sources are supported on macOS only")]
     KeychainUnsupported,
-    /// The token command could not be started.
-    #[error("cannot run token command {program:?}: {source}")]
+    /// The command could not be started.
+    #[error("cannot run the secret command {program:?}: {source}")]
     CommandSpawn {
         /// Program name.
         program: String,
         /// Underlying error.
         source: std::io::Error,
     },
-    /// The token command exited with a failure status.
-    #[error("token command {program:?} failed with {status} (its output is not shown)")]
+    /// The command exited with a failure status.
+    #[error("the secret command {program:?} failed with {status} (its output is not shown)")]
     CommandFailed {
         /// Program name.
         program: String,
         /// Exit status.
         status: std::process::ExitStatus,
     },
-    /// The token is empty, too long, not UTF-8 or contains control characters.
-    #[error("the token from {0} is not valid: {1}")]
+    /// The secret is empty, too long, not UTF-8 or contains control characters.
+    #[error("the secret from {0} is not valid: {1}")]
     Invalid(&'static str, &'static str),
+    /// The profile authenticates with a certificate, so it has no token.
+    #[error("profile {0:?} authenticates with a certificate (xades), not a KSeF token")]
+    NotATokenProfile(String),
 }
 
-/// Reads the token for `profile` from its source.
+/// Reads the KSeF token of a token profile.
+///
+/// # Errors
+/// Any [`TokenError`]; [`TokenError::NotATokenProfile`] for a certificate profile.
+pub fn read_token(profile: &Profile) -> Result<SecretString, TokenError> {
+    match &profile.credentials {
+        Credentials::Token(source) => read_secret(source, &profile.name),
+        Credentials::Xades(_) => Err(TokenError::NotATokenProfile(profile.name.clone())),
+    }
+}
+
+/// Reads a secret from `source`. A Keychain source without an account uses `default_account`.
 ///
 /// # Errors
 /// Any [`TokenError`].
-pub fn read_token(profile: &Profile) -> Result<SecretString, TokenError> {
-    match &profile.token_source {
+pub fn read_secret(
+    source: &TokenSource,
+    default_account: &str,
+) -> Result<SecretString, TokenError> {
+    match source {
         TokenSource::Keychain { service, account } => {
             let service = service
                 .as_deref()
                 .unwrap_or(crate::config::DEFAULT_KEYCHAIN_SERVICE);
-            let account = account.as_deref().unwrap_or(&profile.name);
+            let account = account.as_deref().unwrap_or(default_account);
             read_keychain(service, account)
         }
         TokenSource::Command(argv) => read_command(argv),
     }
 }
 
+/// Reads a generic password through `keyring-core` with the macOS Keychain store (ADR-0017).
+/// Other platforms get their store here later (Secret Service on Linux) without API changes.
 #[cfg(target_os = "macos")]
 fn read_keychain(service: &str, account: &str) -> Result<SecretString, TokenError> {
-    // errSecItemNotFound
-    const NOT_FOUND: i32 = -25300;
-    match security_framework::passwords::get_generic_password(service, account) {
+    let keychain_error = |message: String| TokenError::Keychain {
+        service: service.to_owned(),
+        account: account.to_owned(),
+        message,
+    };
+    let store: std::sync::Arc<keyring_core::CredentialStore> =
+        apple_native_keyring_store::keychain::Store::new()
+            .map_err(|e| keychain_error(e.to_string()))?;
+    let entry = keyring_core::Entry::new_in_store(&store, service, account)
+        .map_err(|e| keychain_error(e.to_string()))?;
+    match entry.get_secret() {
         Ok(bytes) => finish("the Keychain", Zeroizing::new(bytes)),
-        Err(e) if e.code() == NOT_FOUND => Err(TokenError::KeychainNotFound {
+        Err(keyring_core::Error::NoEntry) => Err(TokenError::KeychainNotFound {
             service: service.to_owned(),
             account: account.to_owned(),
         }),
-        Err(e) => Err(TokenError::Keychain {
-            service: service.to_owned(),
-            account: account.to_owned(),
-            message: e.to_string(),
-        }),
+        // Variants that carry secret bytes are reported without them.
+        Err(keyring_core::Error::BadEncoding(b) | keyring_core::Error::BadDataFormat(b, _)) => {
+            drop(Zeroizing::new(b));
+            Err(keychain_error(
+                "the stored item has an unexpected format".into(),
+            ))
+        }
+        Err(e) => Err(keychain_error(e.to_string())),
     }
 }
 
@@ -134,7 +165,7 @@ fn read_command(argv: &[String]) -> Result<SecretString, TokenError> {
         }
         if read.is_err() {
             return Err(TokenError::Invalid(
-                "the token command",
+                "the secret command",
                 "cannot read its output",
             ));
         }
@@ -148,14 +179,14 @@ fn read_command(argv: &[String]) -> Result<SecretString, TokenError> {
     }
     if too_long {
         return Err(TokenError::Invalid(
-            "the token command",
+            "the secret command",
             "output is too long",
         ));
     }
-    finish("the token command", out)
+    finish("the secret command", out)
 }
 
-/// Trims surrounding whitespace in place and validates the token.
+/// Trims surrounding whitespace in place and validates the secret.
 fn finish(origin: &'static str, mut bytes: Zeroizing<Vec<u8>>) -> Result<SecretString, TokenError> {
     while bytes.last().is_some_and(u8::is_ascii_whitespace) {
         bytes.pop();

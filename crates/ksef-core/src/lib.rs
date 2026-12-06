@@ -23,11 +23,12 @@ pub mod store;
 pub mod sync;
 pub mod text;
 pub mod token;
+pub mod xades;
 
 #[cfg(test)]
 mod test_server;
 
-pub use config::{Config, Nip, Profile, Role, TokenSource};
+pub use config::{Config, Credentials, Nip, Profile, Role, TokenSource, XadesConfig};
 pub use endpoint::{Endpoint, Method};
 pub use environment::Environment;
 pub use ratelimit::RateLimiter;

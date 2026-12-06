@@ -31,6 +31,8 @@ pub enum Endpoint {
     AuthChallenge,
     /// `POST /auth/ksef-token`
     AuthKsefToken,
+    /// `POST /auth/xades-signature` (ADR-0017)
+    AuthXadesSignature,
     /// `GET /auth/rev2/{referenceNumber}`
     AuthStatusRev2,
     /// `POST /auth/token/redeem`
@@ -53,9 +55,10 @@ pub enum Endpoint {
 
 impl Endpoint {
     /// All allowed endpoints.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::AuthChallenge,
         Self::AuthKsefToken,
+        Self::AuthXadesSignature,
         Self::AuthStatusRev2,
         Self::AuthRedeem,
         Self::AuthRefresh,
@@ -73,6 +76,7 @@ impl Endpoint {
         match self {
             Self::AuthChallenge
             | Self::AuthKsefToken
+            | Self::AuthXadesSignature
             | Self::AuthRedeem
             | Self::AuthRefresh
             | Self::InvoiceMetadataQuery
@@ -91,6 +95,7 @@ impl Endpoint {
         match self {
             Self::AuthChallenge => "/auth/challenge",
             Self::AuthKsefToken => "/auth/ksef-token",
+            Self::AuthXadesSignature => "/auth/xades-signature",
             Self::AuthStatusRev2 => "/auth/rev2/{referenceNumber}",
             Self::AuthRedeem => "/auth/token/redeem",
             Self::AuthRefresh => "/auth/token/refresh",
