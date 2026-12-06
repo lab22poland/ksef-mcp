@@ -7,38 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
+Authentication with a KSeF certificate, for when KSeF tokens stop working: under the regulation
+in force they may be used only until 2026-12-31.
+
 ### Added
-- Agent skills in the open Agent Skills format (`skills/`, ADR-0016): `ksef-invoices` teaches an
-  agent to search, read, sum and export invoices within the rate limits and the untrusted-content
-  rules; `ksef-setup` guides a user through installation and configuration without the token
-  entering the agent's context.
-- `docs/agent-skills.md`: how to build your own skills on top of ksef-mcp, with a template.
-- `AGENTS.md` for coding agents, pointing to the development guide in `CLAUDE.md`.
-- Authentication with a KSeF certificate (XAdES signature) as an alternative to a KSeF token,
-  which the regulation in force allows only until 2026-12-31 (issue #1, ADR-0017). A profile's
-  `[xades]` table points to the `.crt` and the password-protected `.key` from Aplikacja Podatnika,
-  and the key password comes from the Keychain or a command. EC P-256 and RSA ≥ 2048 keys work.
-  Verified on the TEST environment.
+- Authentication with a KSeF certificate (XAdES signature) as an alternative to a KSeF token
+  (issue #1, ADR-0017). A profile's `[xades]` table points to the `.crt` and the
+  password-protected `.key` from Aplikacja Podatnika, used as issued; the key password comes from
+  the Keychain or a command. EC P-256 and RSA ≥ 2048 keys work. Verified on the TEST environment
+  and on prod with a real KSeF certificate.
 - `ksef config check` decrypts the certificate key and shows the certificate subject, issuer,
   validity and SHA-256 fingerprint. It warns when the key file is readable by others.
 - `ksef auth check` shows the certificate expiry and warns 30 days before it. A certificate outside
   its validity is refused locally with its dates, before contacting KSeF (Aplikacja Podatnika
   makes certificates valid from 00:00 UTC, i.e. 01:00 or 02:00 in Poland).
+- Agent skills in the open Agent Skills format (`skills/`, ADR-0016): `ksef-invoices` teaches an
+  agent to search, read, sum and export invoices within the rate limits and the untrusted-content
+  rules; `ksef-setup` guides a user through installation and configuration without secrets
+  entering the agent's context. `docs/agent-skills.md` shows how to build your own skills.
+- `AGENTS.md` for coding agents.
 
 ### Changed
-- The README install section clones from https://github.com/lab22poland/ksef-mcp.
 - The Keychain is read through `keyring-core` with `apple-native-keyring-store` instead of direct
-  `security-framework` calls (ADR-0017). Existing Keychain items keep working, and Linux support
-  later only needs another store.
-- `ksef config check --json` adds `auth`, `xades`, `certificate` and `warnings`. `token_source` is
+  `security-framework` calls (ADR-0017). Existing Keychain items keep working.
+- `ksef config check --json` adds `auth`, `xades`, `certificate` and `warnings`; `token_source` is
   `null` for certificate profiles. `ksef auth check --json` adds `certificate_not_after` and
   `certificate_days_left`.
 - Error messages about secret sources say "secret command" instead of "token command", because
   they also cover the key password.
-
-### Fixed
-- `CLAUDE.md` named the month copy `ksef invoices sync --month`; the command is
-  `ksef sync --month`.
+- The README install section clones from https://github.com/lab22poland/ksef-mcp.
 
 ## [0.1.0] - 2026-12-05
 

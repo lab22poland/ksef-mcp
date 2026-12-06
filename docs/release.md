@@ -16,8 +16,9 @@ Check each against current sources, with the current month and year in search qu
       [MF integrator page](https://ksef.podatki.gov.pl/ksef-na-okres-obligatoryjny/wsparcie-dla-integratorow/),
       the RCL project page and Dziennik Ustaw. Update the README section
       "Token authentication deadline", `docs/design.md` §1.4, ADR-0008 consequences and
-      `docs/research.md`. After 2026-12-31 without the amendment, **do not release**: token auth
-      no longer works.
+      `docs/research.md`. After 2026-12-31 without the amendment, token auth no longer works:
+      run the live and prod checks below with certificate profiles (ADR-0017) only, and say so in
+      the README.
 - [ ] **KSeF API changelog** ([api-changelog.md](https://github.com/CIRFMF/ksef-api/blob/main/api-changelog.md))
       since the last release: anything about auth, `/invoices/exports`, `/invoices/query/metadata`,
       `/invoices/ksef/{ksefNumber}`, rate limits, deprecations or sunsets of endpoints we call.
@@ -25,7 +26,8 @@ Check each against current sources, with the current month and year in search qu
       `docs/upstream/openapi-prod-*.json`. If it changed, add the new snapshot with its sha256 in
       `CLAUDE.md` and run the endpoint allow-list and rate-limit tests against it.
 - [ ] **Security-relevant crates on their latest patch release:** `rustls`, `rustls-webpki`,
-      `rustls-platform-verifier`, `aws-lc-rs`, `reqwest`, `rmcp`, `tokio`, `security-framework`
+      `rustls-platform-verifier`, `aws-lc-rs`, `reqwest`, `rmcp`, `tokio`, `security-framework`,
+      `keyring-core`, `apple-native-keyring-store`, `pkcs8`, `x509-cert`
       (`cargo update --dry-run -p <crate>` plus crates.io). Bump within the pinned minor versions
       as needed; any new or major version goes through `docs/dependencies.md` first.
 - [ ] **Toolchain.** If a newer stable Rust is out, decide whether to move `rust-toolchain.toml`
@@ -49,6 +51,7 @@ cargo audit --deny warnings
 
       ```sh
       KSEF_MCP_LIVE_PROFILE=test cargo test -p ksef-core --test live_test_env -- --ignored
+      cargo test -p ksef-core --test live_test_xades -- --ignored   # certificate auth, no secrets
       ```
 
 - [ ] Release build and install from a clean clone, as a user would:
@@ -60,7 +63,7 @@ cargo audit --deny warnings
       ksef --version && ksef-mcp --version
       ```
 
-- [ ] Smoke test on prod with the maintainer's profile, read-only and within the budget:
+- [ ] Smoke test on prod with the maintainer's profiles (token and certificate), read-only and within the budget:
       `ksef config check`, `ksef auth check`, `ksef status`, one `ksef sync` (never `--force`),
       `ksef invoices list` for the last month.
 - [ ] MCP smoke test: start `ksef-mcp --profile <name>` from an MCP client, call `status`,

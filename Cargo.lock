@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "ksef-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1082,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "ksef-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "apple-native-keyring-store",
  "aws-lc-rs",
@@ -1108,7 +1108,7 @@ dependencies = [
 
 [[package]]
 name = "ksef-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",

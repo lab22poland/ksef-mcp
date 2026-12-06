@@ -3,10 +3,10 @@
 Read-only command-line client and MCP server for the Polish National e-Invoice System
 (KSeF, Krajowy System e-Faktur), API 2.0. Written in Rust, for macOS.
 
-> **Status:** 0.1.0 (2026-12-05). Works against the TEST and production environments; tested
-> on macOS only. See [Limitations](#limitations), especially the [token deadline](#token-authentication-deadline).
-> Authentication with a KSeF certificate ([below](#use-a-ksef-certificate-instead-of-a-token)) is in the
-> repository but not yet in a release.
+> **Status:** 0.2.0 (2026-12-06). Works against the TEST and production environments; tested
+> on macOS only. Authenticates with a KSeF token or, since 0.2.0, a
+> [KSeF certificate](#use-a-ksef-certificate-instead-of-a-token). See [Limitations](#limitations),
+> especially the [token deadline](#token-authentication-deadline).
 
 ## Po polsku
 
@@ -26,14 +26,14 @@ z wiersza poleceń (`ksef`) albo przez agenta AI zgodnego z MCP (`ksef-mcp`, np.
 - `ksef sync --month 2026-11 --out DIR` kopiuje faktury **wystawione** w danym miesiącu jako
   `<numerKSeF>.xml` + `_metadata.json`, w tym samym formacie co eksport XML z Aplikacji Podatnika
   (uwaga: aplikacja filtruje eksport po dacie zapisu w KSeF, a `--month` po dacie wystawienia).
-- **Certyfikat KSeF zamiast tokenu** (w repozytorium, jeszcze nie w wydaniu): pliki `.crt` i `.key`
+- **Certyfikat KSeF zamiast tokenu** (od wersji 0.2.0): pliki `.crt` i `.key`
   z Aplikacji Podatnika zostają na dysku bez zmian, a hasło do klucza trzymasz w pęku kluczy macOS albo
   w menedżerze haseł. Certyfikat działa z uprawnieniami swojego właściciela (dla właściciela firmy –
   pełnymi), więc do samego odczytu lepszy jest certyfikat osoby, która ma tylko „przeglądanie faktur” –
   patrz [Use a KSeF certificate](#use-a-ksef-certificate-instead-of-a-token).
 - **Ograniczenia:** tylko macOS, brak PDF (pobierz go z Aplikacji Podatnika). Według obowiązującego
   rozporządzenia tokeny działają do **31.12.2026**; projekt nowelizacji przedłuża dotychczasowe
-  tokeny do 30.11.2027, ale na dzień 5.12.2026 nie został ogłoszony. Po tym terminie zostaje
+  tokeny do 30.11.2027, ale na dzień 6.12.2026 nie został ogłoszony. Po tym terminie zostaje
   uwierzytelnianie certyfikatem. Szczegóły: [Token authentication deadline](#token-authentication-deadline).
 
 Błędy, pytania i problemy bezpieczeństwa zgłaszaj e-mailem na adres
@@ -186,7 +186,7 @@ There is deliberately no environment-variable or plain-file token source.
 
 ## Use a KSeF certificate instead of a token
 
-Not in a release yet: build from the `main` branch. KSeF accepts a request signed with a KSeF
+Since 0.2.0. KSeF accepts a request signed with a KSeF
 certificate (XAdES) as an alternative to a token ([ADR-0017](docs/adr/0017-xades-certificate-auth-and-keyring-core.md)).
 Once tokens stop working ([deadline](#token-authentication-deadline)), this is the way to keep using
 the tool.
@@ -389,9 +389,9 @@ Under the regulation in force (Dz.U. 2025 poz. 1815, § 13), token authenticatio
 **2026-12-31**. A draft amendment (Government Legislation Centre, legislative work list
 no. 138/2026, October 2026) would keep tokens generated in 2026 valid until 2027-11-30 and allow
 new tokens valid for up to 365 days; MF has said `POST /auth/ksef-token` keeps its contract.
-**As of 2026-12-05 the amendment has not been published.** Release 0.1.0 authenticates only with a
-token. The `main` branch adds [certificate authentication](#use-a-ksef-certificate-instead-of-a-token),
-which works regardless of the token deadline.
+**As of 2026-12-06 the amendment has not been published.** Since 0.2.0, `ksef-mcp` also supports
+[certificate authentication](#use-a-ksef-certificate-instead-of-a-token), which works regardless
+of the token deadline.
 
 ### Other limitations
 
