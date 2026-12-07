@@ -265,3 +265,21 @@ four roles, `sync_start` 2026-02-01, empty store):
   `2.5.4.97=#…`, enforces the signed IP binding, and a sync of one role works.
 - **Libraries:** see `docs/dependencies.md` and ADR-0017. `der` 0.8.3 cannot stream-decode the PBES2
   parameters straight from PEM (`Reader` error at offset 18), while decoding the same bytes as DER works.
+
+## Update 2026-12-07 (release 0.2.1 checks)
+- **Token authentication after 2026-12-31:** still not published. The Sejm ELI API lists only one
+  act amending the KSeF regulation in Dziennik Ustaw 2026 (Dz.U. 2026 poz. 169, February). Articles
+  up to 2026-12-06 still call the RCL project no. 138/2026 a draft.
+- **API changelog:** unchanged since 2.11.0 (prod 2026-12-10). The only later commit in
+  `ksef-api` (2026-12-07) adds a pattern for the token in the `POST /tokens/rev2` response, an
+  endpoint we don't call.
+- **OpenAPI:** the prod `openapi.json` downloaded today has the same sha256 as
+  `docs/upstream/openapi-prod-2026-12-05.json`.
+- **Crates (crates.io, 2026-12-07):** `rustls`, `rustls-webpki`, `rustls-platform-verifier`,
+  `aws-lc-rs`, `reqwest`, `rmcp`, `tokio`, `security-framework`, `keyring-core`,
+  `apple-native-keyring-store`, `pkcs8` and `x509-cert` are on their latest stable releases.
+  `serde_json` moved to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (`docs/dependencies.md`).
+  Rust 1.100.1 is the current stable.
+- **Checks:** live tests on TEST (token and self-signed XAdES), prod smoke test with the token and
+  the certificate profile (`config check`, `auth check`, `status`, `sync`, `invoices list` for
+  2026-11) and an MCP stdio smoke test (`status`, `search_invoices`, `get_invoice`) all passed.

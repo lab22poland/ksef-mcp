@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-07
+
+A security fix in a dependency and a newer Rust toolchain. Commands, configuration and MCP tools
+are unchanged.
+
 ### Changed
 - Rust toolchain 1.100.1 (was 1.99.1); the minimum supported Rust version is now 1.100 (issue #3).
 

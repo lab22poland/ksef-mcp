@@ -59,7 +59,7 @@ Consequences:
 ### 1.4 KSeF tokens after 2026 (legal risk)
 - Under the regulation in force, token authentication ends on **2026-12-31**. A draft amendment
   (2026-10-27) keeps old tokens valid until **2027-11-30** and introduces new tokens valid for at most 365 days.
-  As of 2026-12-05 the amendment is still a draft.
+  As of 2026-12-07 the amendment is still a draft.
 - MF (issue #885, comment of 2026-11-06): `POST /auth/ksef-token` keeps its contract and will accept
   rev2 tokens. Token rev2 endpoints go live on prod on 2027-01-01. We don't use them anyway
   (token management is out of scope).

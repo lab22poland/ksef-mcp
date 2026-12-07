@@ -3,7 +3,7 @@
 Read-only command-line client and MCP server for the Polish National e-Invoice System
 (KSeF, Krajowy System e-Faktur), API 2.0. Written in Rust, for macOS.
 
-> **Status:** 0.2.0 (2026-12-06). Works against the TEST and production environments; tested
+> **Status:** 0.2.1 (2026-12-07). Works against the TEST and production environments; tested
 > on macOS only. Authenticates with a KSeF token or, since 0.2.0, a
 > [KSeF certificate](#use-a-ksef-certificate-instead-of-a-token). See [Limitations](#limitations),
 > especially the [token deadline](#token-authentication-deadline).
@@ -35,7 +35,7 @@ z wiersza poleceń (`ksef`) albo przez agenta AI zgodnego z MCP (`ksef-mcp`, np.
   [Use a KSeF certificate](#use-a-ksef-certificate-instead-of-a-token).
 - **Ograniczenia:** tylko macOS, brak PDF (pobierz go z Aplikacji Podatnika). Według obowiązującego
   rozporządzenia tokeny działają do **31.12.2026**; projekt nowelizacji przedłuża dotychczasowe
-  tokeny do 30.11.2027, ale na dzień 6.12.2026 nie został ogłoszony. Po tym terminie zostaje
+  tokeny do 30.11.2027, ale na dzień 7.12.2026 nie został ogłoszony. Po tym terminie zostaje
   uwierzytelnianie certyfikatem. Szczegóły: [Token authentication deadline](#token-authentication-deadline).
 
 Błędy, pytania i problemy bezpieczeństwa zgłaszaj e-mailem na adres
@@ -404,7 +404,7 @@ Under the regulation in force (Dz.U. 2025 poz. 1815, § 13), token authenticatio
 **2026-12-31**. A draft amendment (Government Legislation Centre, legislative work list
 no. 138/2026, October 2026) would keep tokens generated in 2026 valid until 2027-11-30 and allow
 new tokens valid for up to 365 days; MF has said `POST /auth/ksef-token` keeps its contract.
-**As of 2026-12-06 the amendment has not been published.** Since 0.2.0, `ksef-mcp` also supports
+**As of 2026-12-07 the amendment has not been published.** Since 0.2.0, `ksef-mcp` also supports
 [certificate authentication](#use-a-ksef-certificate-instead-of-a-token), which works regardless
 of the token deadline.
 
