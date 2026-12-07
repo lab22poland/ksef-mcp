@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Rust toolchain 1.100.1 (was 1.99.1); the minimum supported Rust version is now 1.100 (issue #3).
 
+### Security
+- serde_json 1.0.157 (was 1.0.154), which fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650: invoice
+  metadata is kept as `RawValue`, and a crafted JSON document could skip validation or overflow
+  the stack.
+
 ## [0.2.0] - 2026-12-06
 
 Authentication with a KSeF certificate, for when KSeF tokens stop working: under the regulation
